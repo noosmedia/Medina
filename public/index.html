@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="de" data-theme="aurora">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Medina</title>
+  <meta name="color-scheme" content="dark">
+  <script>try{var m=JSON.parse(localStorage.getItem("medina.mode")||"null");if(m)document.documentElement.dataset.mode=m;if(JSON.parse(localStorage.getItem("medina.sidebar.collapsed")||"false"))document.documentElement.classList.add("side-collapsed")}catch(e){}</script>
+  <meta name="theme-color" content="#0a0918">
+  <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/vendor/hls.min.js" defer></script>
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <div class="grain" aria-hidden="true"></div>
+
+  <div class="shell">
+    <nav class="sidebar" aria-label="Hauptnavigation">
+      <div class="side-head">
+        <a class="brand" href="#/" aria-label="Medina Startseite">
+          <span class="brand-mark"><img src="/icon.svg?v=2" alt=""></span>
+          <span class="brand-name">medina</span>
+        </a>
+        <button class="side-toggle" id="side-toggle" title="Seitenleiste ein-/ausklappen (Strg+B)"><i data-icon="chev"></i></button>
+      </div>
+      <div class="nav-links">
+        <a href="#/" data-nav="home" data-tip-side="Start" style="--c1:var(--home-1);--c2:var(--home-2)"><i data-icon="home"></i><span>Start</span></a>
+        <a href="#/tv" data-nav="tv" data-tip-side="Fernsehen" style="--c1:var(--tv-1);--c2:var(--tv-2)"><i data-icon="tv"></i><span>Fernsehen</span></a>
+        <a href="#/radio" data-nav="radio" data-tip-side="Radio" style="--c1:var(--radio-1);--c2:var(--radio-2)"><i data-icon="radio"></i><span>Radio</span></a>
+        <a href="#/music" data-nav="music" data-tip-side="Musik" style="--c1:var(--music-1);--c2:var(--music-2)"><i data-icon="music"></i><span>Musik</span></a>
+        <a href="#/videos" data-nav="videos" data-tip-side="Filme & Videos" style="--c1:var(--video-1);--c2:var(--video-2)"><i data-icon="film"></i><span>Filme &amp; Videos</span></a>
+        <a href="#/photos" data-nav="photos" data-tip-side="Fotos" style="--c1:var(--photo-1);--c2:var(--photo-2)"><i data-icon="image"></i><span>Fotos</span></a>
+      </div>
+      <div class="nav-bottom">
+        <a href="#/settings" data-nav="settings" data-tip-side="Einstellungen" style="--c1:var(--home-1);--c2:var(--home-2)"><i data-icon="settings"></i><span>Einstellungen</span></a>
+        <div class="clock" id="clock"></div>
+      </div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="top-actions">
+          <button class="icon-btn" id="cast-btn" data-pc-only title="Auf Fernseher übertragen"><i data-icon="cast"></i></button>
+          <button class="icon-btn" id="mode-btn" title="Helles Design einschalten"><i data-icon="sun"></i></button>
+          <button class="icon-btn" id="full-btn" title="Vollbild (F11)"><i data-icon="expand"></i></button>
+        </div>
+      </header>
+      <main id="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Radio-Leiste (bleibt beim Wechseln der Bereiche sichtbar) -->
+  <section class="radiobar" id="radiobar" hidden aria-label="Radio-Wiedergabe">
+    <canvas class="radiobar-viz" id="radio-viz"></canvas>
+    <div class="radiobar-inner">
+      <div class="rb-cover" id="rb-cover"></div>
+      <div class="rb-meta">
+        <div class="rb-live"><span class="dot"></span>LIVE</div>
+        <div class="rb-name" id="rb-name"></div>
+        <div class="rb-title" id="rb-title"></div>
+      </div>
+      <div class="rb-controls">
+        <button class="icon-btn" id="rb-viz" title="Visualisierung ändern oder ausschalten"><i data-icon="sparkles"></i></button>
+        <button class="icon-btn" id="rb-fav" title="Zu Favoriten"><i data-icon="heart"></i></button>
+        <button class="play-btn" id="rb-play" title="Wiedergabe/Pause"><i data-icon="pause"></i></button>
+        <button class="icon-btn" id="rb-stop" title="Beenden"><i data-icon="x"></i></button>
+      </div>
+      <div class="rb-volume">
+        <button class="icon-btn" id="rb-mute" title="Stumm"><i data-icon="volume"></i></button>
+        <input type="range" id="rb-vol" min="0" max="1" step="0.01" aria-label="Lautstärke">
+      </div>
+    </div>
+  </section>
+
+  <!-- Musik-Leiste -->
+  <section class="musicbar" id="musicbar" hidden aria-label="Musik-Wiedergabe">
+    <canvas class="musicbar-viz" id="music-viz"></canvas>
+    <div class="musicbar-inner">
+      <div class="mb-cover" id="mb-cover"></div>
+      <div class="mb-meta"><div class="mb-title" id="mb-title"></div><div class="mb-artist" id="mb-artist"></div></div>
+      <div class="mb-center">
+        <div class="mb-controls">
+          <button class="icon-btn" id="mb-shuffle" title="Zufallswiedergabe"><i data-icon="shuffle"></i></button>
+          <button class="icon-btn" id="mb-prev" title="Vorheriger Titel"><i data-icon="skip-back"></i></button>
+          <button class="play-btn" id="mb-play" title="Wiedergabe/Pause"><i data-icon="pause"></i></button>
+          <button class="icon-btn" id="mb-next" title="Nächster Titel"><i data-icon="skip-forward"></i></button>
+          <button class="icon-btn" id="mb-repeat" title="Wiederholen"><i data-icon="repeat"></i></button>
+        </div>
+        <div class="mb-seek"><span id="mb-time">0:00</span><div class="seek-track" id="mb-track"><div class="seek-fill" id="mb-fill"></div><div class="seek-knob" id="mb-knob"></div></div><span id="mb-dur">0:00</span></div>
+      </div>
+      <div class="mb-right">
+        <button class="icon-btn" id="mb-viz" title="Visualisierung ändern oder ausschalten"><i data-icon="sparkles"></i></button>
+        <button class="icon-btn" id="mb-fav" title="Lieblingstitel"><i data-icon="heart"></i></button>
+        <button class="icon-btn" id="mb-queue" title="Warteschlange"><i data-icon="list"></i></button>
+        <button class="icon-btn" id="mb-mute" title="Stumm"><i data-icon="volume"></i></button>
+        <input type="range" id="mb-vol" min="0" max="1" step="0.01" aria-label="Lautstärke">
+        <button class="icon-btn" id="mb-close" title="Wiedergabe beenden"><i data-icon="x"></i></button>
+      </div>
+    </div>
+  </section>
+  <aside class="mb-queue-panel" id="mb-queue-panel" hidden></aside>
+
+  <!-- Vollbild-Wiedergabe für Fernsehen und Videos -->
+  <section class="player" id="player" hidden aria-label="Wiedergabe">
+    <video id="player-video" playsinline></video>
+    <div class="player-loading" id="player-loading"><div class="spinner"></div><span>Lade …</span></div>
+    <div class="player-error" id="player-error" hidden></div>
+    <div class="player-ui" id="player-ui">
+      <div class="player-top">
+        <button class="icon-btn big" id="pl-close" title="Schließen (Esc)"><i data-icon="arrow-left"></i></button>
+        <div class="player-title">
+          <div class="pt-kicker" id="pl-kicker"></div>
+          <div class="pt-name" id="pl-name"></div>
+        </div>
+        <div class="player-top-actions" id="pl-top-actions"></div>
+      </div>
+      <aside class="zap" id="zap" hidden></aside>
+      <div class="player-bottom">
+        <div class="seek" id="pl-seek">
+          <span id="pl-time">0:00</span>
+          <div class="seek-track" id="pl-track"><div class="seek-buf" id="pl-buf"></div><div class="seek-fill" id="pl-fill"></div><div class="seek-knob" id="pl-knob"></div></div>
+          <span id="pl-dur">0:00</span>
+        </div>
+        <div class="player-controls">
+          <div class="pc-left">
+            <button class="icon-btn" id="pl-prev" title="Vorheriger"><i data-icon="skip-back"></i></button>
+            <button class="icon-btn" id="pl-back" title="10 s zurück"><i data-icon="rewind"></i></button>
+            <button class="play-btn big" id="pl-play" title="Wiedergabe/Pause (Leertaste)"><i data-icon="pause"></i></button>
+            <button class="icon-btn" id="pl-fwd" title="30 s vor"><i data-icon="forward"></i></button>
+            <button class="icon-btn" id="pl-next" title="Nächster"><i data-icon="skip-forward"></i></button>
+            <div class="vol">
+              <button class="icon-btn" id="pl-mute" title="Stumm (M)"><i data-icon="volume"></i></button>
+              <input type="range" id="pl-vol" min="0" max="1" step="0.01" aria-label="Lautstärke">
+            </div>
+          </div>
+          <div class="pc-right">
+            <select id="pl-quality" title="Qualität" hidden></select>
+            <button class="icon-btn" id="pl-subs" title="Untertitel an/aus" hidden><i data-icon="subtitles"></i></button>
+            <button class="icon-btn" id="pl-list" title="Senderliste (L)"><i data-icon="list"></i></button>
+            <button class="icon-btn" id="pl-pip" title="Bild im Bild"><i data-icon="pip"></i></button>
+            <button class="icon-btn" id="pl-full" title="Vollbild (F)"><i data-icon="maximize"></i></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="osd" id="osd"></div>
+  </section>
+
+  <!-- Foto-Ansicht -->
+  <section class="lightbox" id="lightbox" hidden aria-label="Fotoansicht"></section>
+
+  <div id="modal-root"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "Medina",
+  "short_name": "Medina",
+  "description": "Deine Medienzentrale für Fernsehen, Radio, Musik, Filme und Fotos",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07061a",
+  "theme_color": "#07061a",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
