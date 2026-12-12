@@ -167,9 +167,11 @@ function startPart(local, first = false) {
 function setVideoSource(start) {
   const id = parts()[cur.part].id;
   const v = P.video;
+  stopVod();
   if (cur.transcoding) {
     cur.offset = start;
-    v.src = `/api/videos/${id}/transcode?t=${start.toFixed(1)}`;
+    if (window.Hls && window.Hls.isSupported()) return playVod(id, start);
+    v.src = `/api/videos/${id}/transcode?t=${start.toFixed(1)}`; // Rückfall ohne HLS
   } else {
     cur.offset = 0;
     v.src = `/api/videos/${id}/file`;
@@ -177,6 +179,45 @@ function setVideoSource(start) {
   }
   v.play().catch(() => {});
 }
+
+// Umgewandelte Filme: der Server schreibt kurze HLS-Stücke, hls.js holt sie und hält bis zu 2 Minuten Vorrat
+let vod = null; // { sid, hls, token }
+let vodToken = 0;
+function stopVod() {
+  vodToken++;
+  if (!vod) return;
+  const { hls: h, url } = vod;
+  vod = null;
+  try { h && h.destroy(); } catch { /* ignorieren */ }
+  const sid = /\/api\/vod\/([0-9a-f]+)\//.exec(url || '')?.[1];
+  if (sid) api(`/api/vod/${sid}`, { method: 'DELETE' }).catch(() => {});
+}
+async function playVod(id, start) {
+  const v = P.video, token = vodToken;
+  v.removeAttribute('src');
+  P.loading.classList.remove('hide');
+  let url;
+  try { ({ url } = await api(`/api/videos/${id}/vod?t=${start.toFixed(1)}`, { method: 'POST' })); }
+  catch (e) { if (token === vodToken) showError('Wiedergabe nicht möglich', e.message); return; }
+  if (token !== vodToken || !cur) { api(`/api/vod/${/\/api\/vod\/([0-9a-f]+)\//.exec(url)[1]}`, { method: 'DELETE' }).catch(() => {}); return; }
+  const h = new window.Hls({
+    enableWorker: true, startPosition: 0, maxBufferLength: 120, maxMaxBufferLength: 180, backBufferLength: 60,
+    manifestLoadingMaxRetry: 6, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6,
+  });
+  vod = { hls: h, url };
+  let retries = 0;
+  h.on(window.Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+  h.on(window.Hls.Events.ERROR, (_, data) => {
+    if (!data.fatal || !vod || vod.hls !== h) return;
+    if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && retries < 3) { retries++; h.recoverMediaError(); return; }
+    if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && retries < 3) { retries++; h.startLoad(); return; }
+    showError('Wiedergabe nicht möglich', 'Die Umwandlung dieses Films ist abgebrochen. „Erneut versuchen“ startet sie an der aktuellen Stelle neu.');
+  });
+  h.loadSource(url);
+  h.attachMedia(v);
+}
+// wie weit die laufende Umwandlung schon ist (Sekunden ab ihrer Startstelle)
+const vodReady = () => vod?.hls?.levels?.[0]?.details?.totalduration || 0;
 
 function playHls(src) {
   const v = P.video;
@@ -225,7 +266,7 @@ function applySubs() {
 }
 
 function onMediaError() {
-  if (!cur) return;
+  if (!cur || vod) return; // umgewandelte Filme: hls.js meldet Fehler selbst
   if (!P.video.getAttribute('src') && !hls) return; // Quelle wurde absichtlich entfernt
   if (cur.kind === 'video' && !cur.transcoding) {
     // Format nicht direkt abspielbar → vom Server umwandeln lassen
@@ -251,6 +292,7 @@ function showError(title, text) {
 
 function stopMedia() {
   if (hls) { try { hls.destroy(); } catch { /* ignorieren */ } hls = null; }
+  stopVod();
   const v = P.video;
   v.pause();
   v.removeAttribute('src');
@@ -330,6 +372,8 @@ function seekTo(t) {
   t = Math.max(0, Math.min(duration() - 1, t));
   const at = locate(t);
   if (at.part !== cur.part) { saveProgress(); cur.part = at.part; startPart(at.local); }
+  // umgewandelt: innerhalb des schon umgewandelten Teils direkt springen, sonst ab der Stelle neu umwandeln
+  else if (cur.transcoding && vod && at.local >= cur.offset && at.local < cur.offset + vodReady() - 2) P.video.currentTime = at.local - cur.offset;
   else if (cur.transcoding) setVideoSource(at.local);
   else P.video.currentTime = at.local;
   updateTime();
@@ -350,8 +394,13 @@ function updateTime() {
   const pct = d ? (t / d) * 100 : 0;
   P.fill.style.width = pct + '%';
   P.knob.style.left = pct + '%';
+  // Vorlade-Balken: nur bei umgewandelten Filmen (hls.js meldet den Vorrat genau); bei direkt
+  // abgespielten Dateien meldet WebKit immer den ganzen Film – dort kein Balken
   const v = P.video;
-  if (v.buffered.length && d) P.buf.style.width = Math.min(100, ((partStart(cur.part) + cur.offset + v.buffered.end(v.buffered.length - 1)) / d) * 100) + '%';
+  if (!vod || !d || !v.buffered.length) { P.buf.style.width = '0%'; return; }
+  let end = 0;
+  for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1) end = Math.max(end, v.buffered.end(i));
+  P.buf.style.width = Math.min(100, ((partStart(cur.part) + cur.offset + end) / d) * 100) + '%';
 }
 function saveProgress(finished = false) {
   if (!cur || cur.kind !== 'video') return;

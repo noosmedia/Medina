@@ -733,9 +733,11 @@ function parseM3u(text) {
 }
 
 // ---------------------------------------------------------------- Video-Umwandlung für nicht abspielbare Formate
+// Rückfall, falls das Fenster kein HLS kann: ein durchgehender Strom (gebremst, damit WebKit nicht den ganzen Film puffern muss)
 function transcode(req, res, v, startAt) {
   const args = ['-v', 'error'];
   if (startAt > 0) args.push('-ss', String(startAt));
+  args.push('-readrate', '1.25', '-readrate_initial_burst', '120');
   args.push('-i', v.path, '-map', '0:v:0?', '-map', '0:a:0?');
   if (v.videoCopy) args.push('-c:v', 'copy');
   else args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p');
@@ -746,6 +748,46 @@ function transcode(req, res, v, startAt) {
   const stop = () => { try { ff.kill('SIGKILL'); } catch { /* bereits beendet */ } };
   req.on('close', stop);
   res.on('close', stop);
+}
+
+// Umwandlung in kurze HLS-Stücke auf der lokalen Platte: ffmpeg arbeitet in voller Geschwindigkeit,
+// der Player (hls.js) holt sich die Stücke selbst und verwaltet seinen Vorrat. Eine Sitzung je Start-/Sprungstelle.
+const VOD_DIR = path.join(CACHE_DIR, 'vod');
+const vodSessions = new Map(); // sid -> { ff, dir, last, title }
+fs.rmSync(VOD_DIR, { recursive: true, force: true }); // Reste vom letzten Lauf
+function endVod(sid, why) {
+  const s = vodSessions.get(sid);
+  if (!s) return;
+  vodSessions.delete(sid);
+  try { s.ff.kill('SIGKILL'); } catch { /* bereits beendet */ }
+  fs.rm(s.dir, { recursive: true, force: true }, () => {});
+  console.log(`[medina] ${new Date().toISOString()} [vod ${sid}] beendet (${why})`);
+}
+setInterval(() => { for (const [sid, s] of vodSessions) if (Date.now() - s.last > 120000) endVod(sid, 'nicht mehr abgerufen'); }, 30000).unref();
+async function startVod(v, startAt) {
+  for (const sid of [...vodSessions.keys()]) endVod(sid, 'neue Wiedergabe'); // nur eine Umwandlung gleichzeitig
+  const sid = crypto.randomBytes(6).toString('hex');
+  const dir = path.join(VOD_DIR, sid);
+  fs.mkdirSync(dir, { recursive: true });
+  const args = ['-v', 'error', '-nostdin'];
+  if (startAt > 0) args.push('-ss', String(startAt));
+  args.push('-i', v.path, '-map', '0:v:0?', '-map', '0:a:0?');
+  if (v.videoCopy) args.push('-c:v', 'copy');
+  else args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-force_key_frames', 'expr:gte(t,n_forced*4)');
+  args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-sn',
+    '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments',
+    '-hls_segment_filename', path.join(dir, 'seg%05d.ts'), path.join(dir, 'index.m3u8'));
+  const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  ff.stderr.on('data', (c) => { if (err.length < 1000) err += c; });
+  ff.on('exit', (code) => { if (code) console.log(`[medina] ${new Date().toISOString()} [vod ${sid}] ffmpeg Fehler ${code}: ${err.trim().replace(/\s+/g, ' ').slice(0, 300)}`); });
+  vodSessions.set(sid, { ff, dir, last: Date.now(), title: v.title });
+  console.log(`[medina] ${new Date().toISOString()} [vod ${sid}] Start "${v.title}" ab ${startAt}s`);
+  // warten, bis die Liste mit dem ersten Stück da ist
+  const list = path.join(dir, 'index.m3u8');
+  for (let i = 0; i < 120 && ff.exitCode === null && !(fs.existsSync(list) && /\.ts/.test(fs.readFileSync(list, 'utf8'))); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!fs.existsSync(list)) { endVod(sid, 'kein Start'); throw new Error(err.trim() || 'Umwandlung startet nicht'); }
+  return sid;
 }
 
 // ---------------------------------------------------------------- Routen
@@ -1214,6 +1256,21 @@ route('GET', '/api/videos/:id/transcode', (req, res, q, p) => {
   if (!v) return fail(res, 404, 'Video nicht gefunden');
   transcode(req, res, v, parseFloat(q.get('t') || '0') || 0);
 });
+route('POST', '/api/videos/:id/vod', async (req, res, q, p) => {
+  const v = db.videos[p.id];
+  if (!v) return fail(res, 404, 'Video nicht gefunden');
+  try { sendJson(res, { url: `/api/vod/${await startVod(v, parseFloat(q.get('t') || '0') || 0)}/index.m3u8` }); } catch (e) { fail(res, 500, e.message); }
+});
+route('GET', '/api/vod/:sid/:file', (req, res, q, p) => {
+  const s = vodSessions.get(p.sid);
+  if (!s || !/^(index\.m3u8|seg\d{5}\.ts)$/.test(p.file)) return fail(res, 404, 'Nicht gefunden');
+  s.last = Date.now();
+  const f = path.join(s.dir, p.file);
+  if (!fs.existsSync(f)) return fail(res, 404, 'Noch nicht da');
+  if (p.file.endsWith('.m3u8')) { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }); return res.end(fs.readFileSync(f)); }
+  serveFile(req, res, f, { 'Cache-Control': 'no-store' });
+});
+route('DELETE', '/api/vod/:sid', (req, res, q, p) => { endVod(p.sid, 'vom Player beendet'); sendJson(res, { ok: true }); });
 route('POST', '/api/videos/:id/external', (req, res, q, p) => {
   const v = db.videos[p.id];
   if (!v) return fail(res, 404, 'Video nicht gefunden');

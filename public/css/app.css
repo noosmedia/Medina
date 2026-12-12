@@ -729,7 +729,8 @@ body.has-radio { --radiobar-h: 110px; }
 .seek { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .seek-track { flex: 1; height: 6px; border-radius: 6px; background: rgba(255,255,255,.18); position: relative; cursor: pointer; transition: height .2s; }
 .seek-track:hover { height: 9px; }
-.seek-buf { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,255,255,.22); border-radius: 6px; }
+/* Vorgeladener Teil: Farbe der Farbwelt, abgeschwächt – sichtbar vor dem Fortschrittsbalken */
+.seek-buf { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, var(--c1), var(--c2)); opacity: .38; border-radius: 6px; transition: width .4s linear; }
 .seek-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: linear-gradient(90deg, var(--c1), var(--c2)); box-shadow: 0 0 14px var(--c1); }
 .seek-knob { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.6); transform: scale(0); transition: transform .2s; }
 .seek-track:hover .seek-knob { transform: scale(1); }
