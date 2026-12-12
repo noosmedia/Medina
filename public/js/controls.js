@@ -18,7 +18,7 @@ export const Tip = {
       const t = e.target.closest?.('[title], [data-tip], [data-tip-side]');
       if (!t) return;
       convertTitle(t);
-      const text = t.dataset.tip || (document.documentElement.classList.contains('side-collapsed') ? t.dataset.tipSide : '');
+      const text = t.dataset.tip || (document.documentElement.matches('.side-collapsed, .side-narrow') ? t.dataset.tipSide : '');
       if (!text) return;
       if (t === this.target && (this.timer || this.el.classList.contains('show'))) return;
       this.target = t;
@@ -222,7 +222,7 @@ function initValidation() {
 export function setCollapsed(on) {
   document.documentElement.classList.toggle('side-collapsed', on);
   setLocal('sidebar.collapsed', on);
-  const b = $('#side-toggle');
+  $('#side-toggle').setAttribute('aria-expanded', String(!on));
   Tip.hide();
   window.dispatchEvent(new CustomEvent('sidebar:change', { detail: on }));
 }
@@ -344,15 +344,23 @@ export function initControls() {
   initValidation();
   initContextMenu();
   Controls.enhance();
-  let pending = false;
-  new MutationObserver(() => {
-    if (pending) return;
-    pending = true;
-    queueMicrotask(() => { pending = false; Controls.enhance(); });
+  // Zähler, Uhr und Titelwechsel benötigen keinen neuen Formular-Scan.
+  new MutationObserver(records => {
+    const roots = new Set();
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== 1 || !node.isConnected) continue;
+      if (node.matches('input,select,textarea')) roots.add(node.parentElement);
+      else if (node.querySelector('input,select,textarea')) roots.add(node);
+    }
+    for (const root of roots) Controls.enhance(root);
   }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener('scroll', (e) => { if (!Controls.menuEl?.contains(e.target)) Controls.close(); }, true);
   window.addEventListener('resize', () => Controls.close());
 
+  const narrow = matchMedia('(max-width: 980px)');
+  const syncWidth = () => document.documentElement.classList.toggle('side-narrow', narrow.matches);
+  narrow.addEventListener('change', syncWidth);
+  syncWidth();
   setCollapsed(local('sidebar.collapsed', false));
   $('#side-toggle').addEventListener('click', () => setCollapsed(!isCollapsed()));
   $('#full-btn').addEventListener('click', toggleFullscreen);
@@ -364,5 +372,41 @@ export function initControls() {
     if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); }
     else if (e.key === 'F5' || (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); } // im eigenen Fenster gibt es kein eingebautes Neuladen
     else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setCollapsed(!isCollapsed()); }
+    else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['+', '=', '-', '0'].includes(e.key) && !store.state?.client?.remote) {
+      e.preventDefault();
+      const cur = currentZoom();
+      let z = 1;
+      if (e.key === '-') z = [...ZOOM_STEPS].reverse().find((v) => v < cur - 0.001) ?? ZOOM_STEPS[0];
+      else if (e.key !== '0') z = ZOOM_STEPS.find((v) => v > cur + 0.001) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+      setZoom(z);
+      toast(`Ansichtsgröße ${Math.round(z * 100)} %`);
+    }
   });
+}
+
+// Ansichtsgröße (wie in Sendma): im Medina-Fenster über den Zoom von WebKit (wie Strg+/- in Chrome), im Browser am PC per CSS.
+// Am Fernseher (Fernzugriff) bleibt die Ansicht unverändert.
+// Gespeichert bleibt der tatsächliche WebKit-/CSS-Faktor, auch bei älteren Profilen.
+// Nur die Auswahl und Tastenkürzel arbeiten relativ zur neuen Standardgröße.
+const BASE_ZOOM = 0.9;
+export const ZOOM_STEPS = [0.7, 0.8, 0.85, 0.9, 0.95, 1, 1.1, 1.2, 1.3, 1.5];
+export function currentZoom() {
+  return (Number(store.settings?.zoom) || BASE_ZOOM) / BASE_ZOOM;
+}
+let lastZoom = null;
+export function applyZoom(z) {
+  if (store.state?.client?.remote) return;
+  z = Number(z) || BASE_ZOOM;
+  if (z === lastZoom) return;
+  lastZoom = z;
+  const h = window.webkit?.messageHandlers?.medina;
+  if (h) h.postMessage(JSON.stringify({ zoom: z }));
+  else document.documentElement.style.zoom = z === 1 ? '' : String(z);
+}
+export function setZoom(relativeZoom) {
+  const z = Number((relativeZoom * BASE_ZOOM).toFixed(4));
+  if (store.settings) store.settings.zoom = z; // sofort gültig (schnelles Strg+/- und Markierung in den Einstellungen)
+  saveSettings({ zoom: z });
+  applyZoom(z);
+  dispatchEvent(new Event('zoom:change'));
 }

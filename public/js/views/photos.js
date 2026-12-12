@@ -1,5 +1,5 @@
 // Fotos: Zeitleiste, Favoriten, Alben, Ordner, Mehrfachauswahl, Vollbildansicht, Diashow
-import { api, esc, icon, el, $, toast, modal, confirmDialog, promptDialog, menu, menuAt, debounce, hydrateIcons, fmtDate, fmtSize, colorsFor, rangeFill } from '../ui.js';
+import { api, renderBatches, esc, icon, el, $, toast, modal, confirmDialog, promptDialog, menu, menuAt, debounce, hydrateIcons, fmtDate, fmtSize, colorsFor, rangeFill } from '../ui.js';
 import { local, setLocal } from '../store.js';
 import { viewControl } from '../viewctl.js';
 import { enableDropUpload, uploadFiles } from './upload.js';
@@ -7,8 +7,9 @@ import { setContextProvider } from '../controls.js';
 
 const ALBUM_COLORS = [['#12d6a0', '#c4f25a'], ['#8b5cf6', '#22d3ee'], ['#ff5e62', '#ff9966'], ['#ec4899', '#f59e0b'], ['#3b82f6', '#06b6d4'], ['#a855f7', '#ec4899']];
 
-export async function render(view, params = []) {
-  let [photos, albums] = await Promise.all([api('/api/photos'), api('/api/albums')]);
+export async function render(view, params = [], signal) {
+  let [photos, albums] = await Promise.all([api('/api/photos', { signal }), api('/api/albums', { signal })]);
+  if (signal?.aborted) return;
   let tab = params[0] === 'album' ? 'album' : local('photos.tab', 'all');
   let albumId = params[0] === 'album' ? params[1] : null;
   let folder = '';
@@ -16,7 +17,7 @@ export async function render(view, params = []) {
   const selected = new Set();
   let size = local('photos.size', 180);
   let shown = [];
-  let observer = null;
+  let stopPhotos;
 
   view.innerHTML = `<div class="page" style="--c1:var(--photo-1);--c2:var(--photo-2)">
     <header class="page-head">
@@ -57,7 +58,7 @@ export async function render(view, params = []) {
     if (folder) list = list.filter((p) => p.folder === folder);
     if (query) {
       const q = query.toLowerCase();
-      list = list.filter((p) => p.name.toLowerCase().includes(q) || (p.camera || '').toLowerCase().includes(q) || p.folderName.toLowerCase().includes(q) || (p.caption || '').toLowerCase().includes(q));
+      list = list.filter((p) => p.name.toLowerCase().includes(q) || (p.camera || '').toLowerCase().includes(q) || (p.folderName || '').toLowerCase().includes(q) || (p.caption || '').toLowerCase().includes(q));
     }
     return sortByDate([...list]);
   }
@@ -96,7 +97,6 @@ export async function render(view, params = []) {
 
   function renderTimeline() {
     shown = currentList();
-    if (observer) observer.disconnect();
     if (!photos.length) {
       content.innerHTML = `<div class="empty-state"><div class="ei">${icon('image')}</div><h3>Noch keine Fotos</h3>
         <p>Lege in den Einstellungen fest, wo deine Fotos liegen – oder ziehe Bilder einfach hier hinein.</p>
@@ -111,32 +111,37 @@ export async function render(view, params = []) {
       hydrateIcons(content);
       return;
     }
-    // nach Monaten gruppieren, stückweise anzeigen
+    // Auch ein einzelner großer Monat wird in mehreren Schritten aufgebaut.
     const groups = [];
-    let key = null;
-    shown.forEach((p, i) => {
+    let key;
+    shown.forEach((p, index) => {
       const d = new Date(p.taken);
-      const k = `${d.getFullYear()}-${d.getMonth()}`;
-      if (k !== key) { groups.push({ label: d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }), items: [] }); key = k; }
-      groups[groups.length - 1].items.push([p, i]);
-    });
-    content.innerHTML = '<div class="photo-groups"></div><div data-sentinel style="height:40px"></div>';
-    const wrap = content.querySelector('.photo-groups');
-    let gi = 0;
-    const renderMore = () => {
-      let budget = 240;
-      while (gi < groups.length && budget > 0) {
-        const g = groups[gi++];
-        budget -= g.items.length;
-        wrap.append(el(`<section class="photo-group"><h3>${esc(g.label)} <small>${g.items.length} ${g.items.length === 1 ? 'Foto' : 'Fotos'}</small></h3>
-          <div class="grid-photos">${g.items.map(([p, i]) => photoTile(p, i)).join('')}</div></section>`));
+      const month = d.getFullYear() * 12 + d.getMonth();
+      if (month !== key) {
+        groups.push({ label: d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }), start: index, count: 0 });
+        key = month;
       }
-      hydrateIcons(wrap);
-      if (gi >= groups.length && observer) observer.disconnect();
-    };
-    renderMore();
-    observer = new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) renderMore(); }, { root: $('#view'), rootMargin: '800px' });
-    observer.observe(content.querySelector('[data-sentinel]'));
+      groups[groups.length - 1].count++;
+    });
+    const wrap = el('<div class="photo-groups"></div>');
+    content.replaceChildren(wrap);
+    let gi = 0, grid;
+    stopPhotos = renderBatches(shown.length, (from, to) => {
+      while (from < to) {
+        const group = groups[gi];
+        if (from === group.start) {
+          const section = el(`<section class="photo-group"><h3>${esc(group.label)} <small>${group.count} ${group.count === 1 ? 'Foto' : 'Fotos'}</small></h3>
+            <div class="grid-photos"></div></section>`);
+          grid = section.lastElementChild;
+          wrap.append(section);
+        }
+        const end = Math.min(group.start + group.count, to);
+        grid.insertAdjacentHTML('beforeend', shown.slice(from, end).map((photo, i) => photoTile(photo, from + i)).join(''));
+        from = end;
+        if (end === group.start + group.count) gi++;
+      }
+      return grid.lastElementChild;
+    }, 48);
   }
 
   function renderAlbums() {
@@ -144,12 +149,12 @@ export async function render(view, params = []) {
       const c = (a.cover && photos.find((p) => p.id === a.cover)) || sortByDate(photos.filter((p) => p.albums.includes(a.id)))[0];
       return c ? `<img src="/api/photos/${c.id}/thumb" alt="" loading="lazy">` : `<span class="empty">${esc(a.name.slice(0, 1).toUpperCase())}</span>`;
     };
-    content.innerHTML = `<div class="albums stagger">
-      <div class="card album" data-new-album style="--i:0"><div class="stack" style="--fa:#2a2550;--fb:#1b1838">${icon('plus')}</div><div class="body"><b>Neues Album</b><span>Fotos sammeln</span></div></div>
+    content.innerHTML = `<div class="albums">
+      <div class="card album" data-new-album><div class="stack" style="--fa:#2a2550;--fb:#1b1838">${icon('plus')}</div><div class="body"><b>Neues Album</b><span>Fotos sammeln</span></div></div>
       ${albums.map((a, i) => {
         const [fa, fb] = ALBUM_COLORS[i % ALBUM_COLORS.length];
         const n = photos.filter((p) => p.albums.includes(a.id)).length;
-        return `<div class="card album" data-album="${a.id}" style="--i:${i + 1}"><div class="stack" style="--fa:${fa};--fb:${fb}">${cover(a)}</div>
+        return `<div class="card album" data-album="${a.id}"><div class="stack" style="--fa:${fa};--fb:${fb}">${cover(a)}</div>
           <div class="body" style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0"><b>${esc(a.name)}</b><span>${n} ${n === 1 ? 'Foto' : 'Fotos'}</span></div>
           <button class="icon-btn" data-album-more title="Mehr">${icon('more', 'icon-sm')}</button></div></div>`;
       }).join('')}</div>`;
@@ -161,10 +166,10 @@ export async function render(view, params = []) {
     for (const p of photos) { if (!map.has(p.folder)) map.set(p.folder, []); map.get(p.folder).push(p); }
     const list = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], 'de'));
     if (!list.length) { renderTimeline(); return; }
-    content.innerHTML = `<div class="albums stagger">${list.map(([f, ps], i) => {
+    content.innerHTML = `<div class="albums">${list.map(([f, ps], i) => {
       const c = sortByDate([...ps])[0];
       const [fa, fb] = colorsFor(f);
-      return `<div class="card album" data-folder="${esc(f)}" style="--i:${i}"><div class="stack" style="--fa:${fa};--fb:${fb}"><img src="/api/photos/${c.id}/thumb" alt="" loading="lazy"></div>
+      return `<div class="card album" data-folder="${esc(f)}"><div class="stack" style="--fa:${fa};--fb:${fb}"><img src="/api/photos/${c.id}/thumb" alt="" loading="lazy"></div>
         <div class="body"><b>${icon('folder', 'icon-sm')} ${esc(f.split('/').pop())}</b><span>${ps.length} Fotos · ${esc(f.split('/').slice(-3, -1).join('/'))}</span></div></div>`;
     }).join('')}</div>`;
     hydrateIcons(content);
@@ -185,6 +190,7 @@ export async function render(view, params = []) {
   }
 
   function renderContent() {
+    stopPhotos?.();
     setHead();
     if (tab === 'albums') renderAlbums();
     else if (tab === 'folders' && !folder) renderFolders();
@@ -194,14 +200,19 @@ export async function render(view, params = []) {
   renderContent();
 
   async function reload() {
+    if (disposed) return;
     [photos, albums] = await Promise.all([api('/api/photos'), api('/api/albums')]);
+    if (disposed) return;
     renderContent();
   }
 
   // Einlesen beobachten
-  let pollTimer = 0;
+  let pollTimer = 0, disposed = false;
   async function pollScan(force = false) {
+    if (disposed) return;
+    clearTimeout(pollTimer);
     const st = await api('/api/state');
+    if (disposed) return;
     const s = st.scan.photos;
     const box = view.querySelector('[data-scan]');
     if (!box) return;
@@ -345,7 +356,7 @@ export async function render(view, params = []) {
   }
 
   const stopDrop = enableDropUpload('photos', 'Fotos hier ablegen', async () => { await api('/api/photos/scan', { method: 'POST' }); pollScan(true); });
-  return () => { clearTimeout(pollTimer); stopDrop(); observer?.disconnect(); };
+  return () => { disposed = true; clearTimeout(pollTimer); stopDrop(); stopPhotos?.(); };
 }
 
 // ================================================================ Vollbildansicht
@@ -392,10 +403,12 @@ export function openLightbox(list, index, { slideshow = false, albums = null, on
     const p = list[i];
     if (!p) return close();
     // Blättern: neues Bild sofort zeigen; weiche Einblend-Animation nur in der Diashow
-    img.classList.remove('enter');
     img.src = `/api/photos/${p.id}/file`;
-    if (playing) { void img.offsetWidth; img.classList.add('enter'); }
-    if (playing) { img.style.animation = 'none'; void img.offsetWidth; img.style.animation = ''; }
+    if (playing) {
+      for (const animation of img.getAnimations()) {
+        if (animation.animationName === 'kb-slide') animation.currentTime = 0;
+      }
+    }
     fitRotation(p);
     lb.querySelector('.lb-backdrop').style.backgroundImage = `url(/api/photos/${p.id}/thumb)`;
     lb.querySelector('[data-t]').textContent = p.name;

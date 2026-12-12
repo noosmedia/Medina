@@ -7,21 +7,21 @@
   <meta name="color-scheme" content="dark">
   <script>try{var m=JSON.parse(localStorage.getItem("medina.mode")||"null");if(m)document.documentElement.dataset.mode=m;if(JSON.parse(localStorage.getItem("medina.sidebar.collapsed")||"false"))document.documentElement.classList.add("side-collapsed")}catch(e){}</script>
   <meta name="theme-color" content="#0a0918">
-  <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
+  <link rel="icon" href="/icon.svg?v=3" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/css/app.css">
   <script src="/vendor/hls.min.js" defer></script>
   <script type="module" src="/js/main.js"></script>
 </head>
 <body>
-  <canvas id="bg" aria-hidden="true"></canvas>
+  <div id="bg" aria-hidden="true"></div>
   <div class="grain" aria-hidden="true"></div>
 
   <div class="shell">
     <nav class="sidebar" aria-label="Hauptnavigation">
       <div class="side-head">
         <a class="brand" href="#/" aria-label="Medina Startseite">
-          <span class="brand-mark"><img src="/icon.svg?v=2" alt=""></span>
+          <span class="brand-mark"><img src="/icon.svg?v=3" alt=""></span>
           <span class="brand-name">medina</span>
         </a>
         <button class="side-toggle" id="side-toggle" title="Seitenleiste ein-/ausklappen (Strg+B)"><i data-icon="chev"></i></button>
@@ -36,12 +36,12 @@
       </div>
       <div class="nav-bottom">
         <a href="#/settings" data-nav="settings" data-tip-side="Einstellungen" style="--c1:var(--home-1);--c2:var(--home-2)"><i data-icon="settings"></i><span>Einstellungen</span></a>
-        <div class="clock" id="clock"></div>
       </div>
     </nav>
 
     <div class="main">
       <header class="topbar">
+        <div class="clock" id="clock"></div>
         <div class="top-actions">
           <button class="icon-btn" id="cast-btn" data-pc-only title="Auf Fernseher übertragen"><i data-icon="cast"></i></button>
           <button class="icon-btn" id="mode-btn" title="Helles Design einschalten"><i data-icon="sun"></i></button>

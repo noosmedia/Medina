@@ -1,6 +1,6 @@
 // Musik-Wiedergabe: Leiste mit Zeitleiste, Warteschlange, Zufall, Wiederholen, Visualisierer
 import { api, $, esc, fmtTime, setIcon, toast, rangeFill, icon, colorsFor, initials, hydrateIcons, menuAt } from './ui.js';
-import { Visualizer, VIZ_STYLES } from './visualizer.js';
+import { mountVisualizer, VIZ_STYLES } from './visualizer.js';
 import { local, setLocal } from './store.js';
 
 const audio = new Audio();
@@ -12,7 +12,7 @@ let pos = -1;            // Position in order
 let shuffle = local('music.shuffle', false);
 let repeat = local('music.repeat', 'off'); // off | all | one
 let transcoding = false;
-let ctx = null, analyser = null, freq = null, vizRaf = 0, gainNode = null;
+let ctx = null, analyser = null, gainNode = null;
 let countedId = null;
 
 export const currentTrack = () => (pos >= 0 ? queue[order[pos]] : null);
@@ -42,7 +42,7 @@ export function initMusicBar() {
   $('#mb-viz').addEventListener('click', (e) => {
     menuAt(e.currentTarget, VIZ_STYLES.map(([k, n]) => ({
       label: n, icon: k === barVizStyle ? 'check' : (k === 'off' ? 'x' : 'none'),
-      action: () => { barVizStyle = k; setLocal('music.barViz', k); updateVizBtn(); },
+      action: () => { barVizStyle = k; setLocal('music.barViz', k); updateVizBtn(); barViz?.sync(); },
     })));
   });
   updateVizBtn();
@@ -162,7 +162,7 @@ export function stopMusic() {
   $('#musicbar').hidden = true;
   $('#mb-queue-panel').hidden = true;
   document.body.classList.remove('has-music');
-  cancelAnimationFrame(vizRaf);
+  barViz?.stop(); barViz = null;
   emit();
 }
 
@@ -223,8 +223,10 @@ function showBar() {
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || '', artwork: [{ src: `/api/music/${t.id}/cover`, sizes: '500x500', type: 'image/jpeg' }] });
   }
-  cancelAnimationFrame(vizRaf);
-  drawViz();
+  barViz ??= mountVisualizer($('#music-viz'), {
+    kind: 'music', anchor: $('#mb-cover'), style: () => barVizStyle,
+    source: () => !audio.paused ? analyser : null, inset: 2
+  });
 }
 
 const duration = () => currentTrack()?.duration || audio.duration || 0;
@@ -285,7 +287,6 @@ function ensureGraph() {
     // mehr Spielraum nach oben, damit laute, komprimierte Musik nicht ständig am Anschlag ist
     analyser.minDecibels = -88;
     analyser.maxDecibels = -8;
-    freq = new Uint8Array(analyser.frequencyBinCount);
     // Lautstärkeglied am Ende: beim Pausieren sofort stumm, statt den Tonpuffer auslaufen zu lassen
     gainNode = ctx.createGain();
     src.connect(analyser);
@@ -302,41 +303,11 @@ function unmute() {
 }
 // Visualisierung hinter der Musik-Leiste (gleiche Stile wie beim Radio)
 let barVizStyle = local('music.barViz', 'classic');
-const barViz = new Visualizer();
-let barFreq = null, barWave = null;
+let barViz = null;
 function updateVizBtn() {
   const b = $('#mb-viz');
   if (!b) return;
   const name = (VIZ_STYLES.find(([k]) => k === barVizStyle) || [, ''])[1];
   b.classList.toggle('on', barVizStyle !== 'off');
   b.dataset.tip = barVizStyle === 'off' ? 'Visualisierung: aus – zum Einschalten klicken' : `Visualisierung: ${name} – ändern oder ausschalten`;
-}
-function drawViz() {
-  const c = $('#music-viz');
-  const g = c.getContext('2d');
-  const render = (now) => {
-    vizRaf = requestAnimationFrame(render);
-    if (document.hidden) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    let data = null;
-    if (analyser && !audio.paused) {
-      if (!barFreq || barFreq.length !== analyser.frequencyBinCount) { barFreq = new Uint8Array(analyser.frequencyBinCount); barWave = new Uint8Array(analyser.fftSize); }
-      analyser.getByteFrequencyData(barFreq);
-      analyser.getByteTimeDomainData(barWave);
-      data = { freq: barFreq, wave: barWave };
-    }
-    const cs = getComputedStyle(document.documentElement);
-    const colors = [cs.getPropertyValue('--music-1').trim() || '#6366f1', cs.getPropertyValue('--music-2').trim() || '#ec4899'];
-    // Mittelpunkt für Ring/Partikel/Tunnel: das Cover links in der Leiste
-    const cover = $('#mb-cover');
-    let opts = {};
-    if (cover) {
-      const br = c.getBoundingClientRect(), cr = cover.getBoundingClientRect();
-      opts = { cx: (cr.left - br.left + cr.width / 2) * dpr, cy: (cr.top - br.top + cr.height / 2) * dpr, r: (cr.width / 2 + 2) * dpr };
-    }
-    barViz.draw(barVizStyle, g, w, h, data, colors, (now || performance.now()) / 1000, opts);
-  };
-  render();
 }

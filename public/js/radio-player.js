@@ -1,6 +1,6 @@
 // Radio-Wiedergabe mit Leiste, Klang-Visualisierer und „Jetzt läuft“-Anzeige
 import { api, $, esc, setIcon, toast, rangeFill, initials, colorsFor, menuAt } from './ui.js';
-import { Visualizer, VIZ_STYLES } from './visualizer.js';
+import { mountVisualizer, VIZ_STYLES } from './visualizer.js';
 import { local, setLocal } from './store.js';
 
 const audio = new Audio();
@@ -12,7 +12,6 @@ let hls = null;
 let ctx = null, analyser = null, freq = null, gainNode = null;
 let npTimer = 0;
 let favUuids = new Set();
-let vizRaf = 0;
 export const radioState = { title: '', playing: false };
 
 export const currentStation = () => station;
@@ -35,7 +34,7 @@ export function initRadioBar() {
   $('#rb-viz').addEventListener('click', (e) => {
     menuAt(e.currentTarget, VIZ_STYLES.map(([k, n]) => ({
       label: n, icon: k === barVizStyle ? 'check' : (k === 'off' ? 'x' : 'none'),
-      action: () => { barVizStyle = k; setLocal('radio.barViz', k); updateVizBtn(); },
+      action: () => { barVizStyle = k; setLocal('radio.barViz', k); updateVizBtn(); barViz?.sync(); },
     })));
   });
   updateVizBtn();
@@ -168,7 +167,7 @@ export function stopRadio() {
   clearInterval(npTimer);
   $('#radiobar').hidden = true;
   document.body.classList.remove('has-radio');
-  cancelAnimationFrame(vizRaf);
+  barViz?.stop(); barViz = null;
   emit();
 }
 
@@ -186,8 +185,10 @@ function showBar() {
   $('#rb-title').textContent = (station.tags || []).slice(0, 3).join(' · ') || station.country || 'Live-Radio';
   updateFavBtn();
   updateMediaSession();
-  cancelAnimationFrame(vizRaf);
-  drawViz();
+  barViz ??= mountVisualizer($('#radio-viz'), {
+    kind: 'radio', anchor: $('#rb-cover'), style: () => barVizStyle,
+    source: () => radioState.playing ? analyser : null, inset: 2
+  });
 }
 
 function updateMediaSession() {
@@ -220,41 +221,11 @@ function pollNowPlaying() {
 
 // Visualisierung hinter der Radio-Leiste (gleiche Stile wie im Radio-Kopfbereich)
 let barVizStyle = local('radio.barViz', 'classic');
-const barViz = new Visualizer();
-let barFreq = null, barWave = null;
+let barViz = null;
 function updateVizBtn() {
   const b = $('#rb-viz');
   if (!b) return;
   const name = (VIZ_STYLES.find(([k]) => k === barVizStyle) || [, ''])[1];
   b.classList.toggle('on', barVizStyle !== 'off');
   b.dataset.tip = barVizStyle === 'off' ? 'Visualisierung: aus – zum Einschalten klicken' : `Visualisierung: ${name} – ändern oder ausschalten`;
-}
-function drawViz() {
-  const c = $('#radio-viz');
-  const g = c.getContext('2d');
-  const render = (now) => {
-    vizRaf = requestAnimationFrame(render);
-    if (document.hidden) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    let data = null;
-    if (analyser && radioState.playing) {
-      if (!barFreq || barFreq.length !== analyser.frequencyBinCount) { barFreq = new Uint8Array(analyser.frequencyBinCount); barWave = new Uint8Array(analyser.fftSize); }
-      analyser.getByteFrequencyData(barFreq);
-      analyser.getByteTimeDomainData(barWave);
-      data = { freq: barFreq, wave: barWave };
-    }
-    const cs = getComputedStyle(document.documentElement);
-    const colors = [cs.getPropertyValue('--radio-1').trim() || '#7f5cff', cs.getPropertyValue('--radio-2').trim() || '#19e3ff'];
-    // Mittelpunkt für Ring/Partikel/Tunnel: das Senderlogo links in der Leiste
-    const cover = $('#rb-cover');
-    let opts = {};
-    if (cover) {
-      const br = c.getBoundingClientRect(), cr = cover.getBoundingClientRect();
-      opts = { cx: (cr.left - br.left + cr.width / 2) * dpr, cy: (cr.top - br.top + cr.height / 2) * dpr, r: (cr.width / 2 + 2) * dpr };
-    }
-    barViz.draw(barVizStyle, g, w, h, data, colors, (now || performance.now()) / 1000, opts);
-  };
-  render();
 }

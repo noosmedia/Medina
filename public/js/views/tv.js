@@ -1,5 +1,5 @@
 // Fernsehen: Senderübersicht, Favoriten, Gruppen, Import, Bearbeiten, Sortieren
-import { api, esc, icon, logoHtml, toast, modal, confirmDialog, menu, debounce, hydrateIcons, setIcon } from '../ui.js';
+import { api, renderBatches, esc, icon, logoHtml, toast, modal, confirmDialog, menu, debounce, hydrateIcons, setIcon } from '../ui.js';
 import { viewControl } from '../viewctl.js';
 import { openPlayer } from '../player.js';
 import { local, setLocal } from '../store.js';
@@ -15,8 +15,9 @@ const PRESETS = [
   { name: 'Kinder (weltweit)', url: 'https://iptv-org.github.io/iptv/categories/kids.m3u', n: 452 },
 ];
 
-export async function render(view) {
-  let channels = await api('/api/channels');
+export async function render(view, _params, signal) {
+  let channels = await api('/api/channels', { signal });
+  if (signal?.aborted) return;
   let filter = local('tv.filter', 'Favoriten');
   let query = '';
   if (filter === 'Favoriten' && !channels.some((c) => c.favorite)) filter = 'Alle';
@@ -76,7 +77,9 @@ export async function render(view) {
     chipsEl.querySelector('[data-cat]').addEventListener('change', (e) => { if (!e.target.value) return; filter = e.target.value; setLocal('tv.filter', filter); refresh(); });
   }
 
+  let stopGrid;
   function renderGrid() {
+    stopGrid?.();
     const list = visible();
     const cnt = chipsEl.querySelector('[data-count]');
     if (cnt) cnt.textContent = `${list.length} Sender`;
@@ -89,17 +92,21 @@ export async function render(view) {
       return;
     }
     const draggable = filter === 'Favoriten' && !query;
-    grid.innerHTML = `<div class="grid-channels stagger">${list.map((c, i) => `
-      <div class="card channel" data-id="${c.id}" style="--i:${i}" ${draggable ? 'draggable="true"' : ''} tabindex="0">
+    grid.innerHTML = `<div class="grid-channels"></div>${draggable ? '<p class="muted" style="margin-top:18px">Tipp: Ziehe die Karten, um die Reihenfolge deiner Favoriten zu ändern.</p>' : ''}`;
+    const channelsGrid = grid.firstElementChild;
+    stopGrid = renderBatches(list.length, (from, to) => {
+      channelsGrid.insertAdjacentHTML('beforeend', list.slice(from, to).map((c, i) => `
+      <div class="card channel" data-id="${c.id}" ${draggable ? 'draggable="true"' : ''} tabindex="0">
         <button class="icon-btn fav-toggle ${c.favorite ? 'on' : ''}" data-fav title="Favorit">${icon(c.favorite ? 'heart-fill' : 'heart', 'icon-sm')}</button>
         <div class="logo">${logoHtml(c.name, c.logo)}</div>
         <span class="play-overlay">${icon('play')}</span>
         <div class="name">${esc(c.name)}</div>
-        <div class="meta"><span class="num">${i + 1}</span>
+        <div class="meta"><span class="num">${from + i + 1}</span>
           <span style="display:flex;gap:8px;align-items:center">${c.online === undefined ? '' : `<span class="status-dot ${c.online ? 'ok' : 'bad'}" title="${c.online ? 'erreichbar' : 'nicht erreichbar'}"></span>`}
           <span>${esc(c.group || '')}</span></span></div>
-      </div>`).join('')}</div>
-      ${draggable ? '<p class="muted" style="margin-top:18px">Tipp: Ziehe die Karten, um die Reihenfolge deiner Favoriten zu ändern.</p>' : ''}`;
+      </div>`).join(''));
+      return channelsGrid.lastElementChild;
+    }, 48);
     hydrateIcons(grid);
   }
   const refresh = () => { renderChips(); renderGrid(); };
@@ -175,10 +182,12 @@ export async function render(view) {
     e.preventDefault();
     dragId = null;
     const favIds = [...grid.querySelectorAll('.channel')].map((c) => c.dataset.id);
-    const rest = channels.filter((c) => !favIds.includes(c.id)).sort((a, b) => a.order - b.order).map((c) => c.id);
+    const moved = new Set(favIds);
+    const rest = channels.filter(c => !moved.has(c.id)).sort((a, b) => a.order - b.order).map(c => c.id);
     const ids = [...favIds, ...rest];
     await api('/api/channels/reorder', { method: 'POST', body: { ids } });
-    ids.forEach((id, i) => { channels.find((c) => c.id === id).order = i; });
+    const byId = new Map(channels.map(c => [c.id, c]));
+    ids.forEach((id, i) => { byId.get(id).order = i; });
     channels.sort((a, b) => a.order - b.order);
     renderGrid();
     toast('Reihenfolge gespeichert');
@@ -276,4 +285,5 @@ export async function render(view) {
     btn.disabled = false;
     btn.innerHTML = label;
   }
+  return () => stopGrid?.();
 }

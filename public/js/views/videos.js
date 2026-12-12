@@ -1,10 +1,11 @@
 // Filme & Videos: Bibliothek, Kategorien, Suche, Bearbeiten, Import
-import { api, esc, icon, el, toast, modal, confirmDialog, menu, menuAt, debounce, hydrateIcons, fmtTime, fmtDuration, fmtSize, fmtDate } from '../ui.js';
+import { api, renderBatches, esc, icon, el, toast, modal, confirmDialog, menu, menuAt, debounce, hydrateIcons, fmtTime, fmtDuration, fmtSize, fmtDate } from '../ui.js';
 import { openPlayer } from '../player.js';
 import { local, setLocal } from '../store.js';
 import { viewControl } from '../viewctl.js';
 import { enableDropUpload, uploadFiles } from './upload.js';
 
+const compareTitles = new Intl.Collator('de', { numeric: true }).compare;
 const CATEGORIES = ['Film', 'Serie', 'Doku', 'Clip', 'Sonstiges'];
 
 // Plex-Infos (sofern mit Plex verbunden und der Film dort gefunden wurde)
@@ -25,9 +26,9 @@ const fsk = (r) => (r ? (/^de\//i.test(r) ? 'FSK ' + r.replace(/^de\//i, '') : r
 export function videoCard(v, i, list, onChange) {
   const pct = v.duration && v.position ? Math.min(100, (v.position / v.duration) * 100) : 0;
   const poster = !!v.plex?.thumb;
-  const card = el(`<div class="card video-card ${poster ? 'poster-card' : ''}" style="--i:${i}" tabindex="0">
+  const card = el(`<div class="card video-card ${poster ? 'poster-card' : ''}" tabindex="0">
     <div class="thumb">
-      <img src="${poster ? posterUrl(v) : thumbUrl(v)}" alt="" loading="lazy" onerror="this.style.opacity=0">
+      <img src="${poster ? posterUrl(v) : thumbUrl(v)}" alt="" loading="lazy" decoding="async" onerror="this.style.opacity=0">
       <span class="cat">${esc(v.category || 'Video')}</span>
       ${v.watched ? `<span class="seen">${icon('check')}</span>` : ''}
       ${v.duration ? `<span class="dur">${fmtTime(v.duration)}</span>` : ''}
@@ -133,8 +134,9 @@ function infoVideo(v) {
     <div class="actions"><button class="btn primary" data-close>Schließen</button></div>`, p ? { wide: true } : {});
 }
 
-export async function render(view) {
-  let videos = await api('/api/videos');
+export async function render(view, _params, signal) {
+  let videos = await api('/api/videos', { signal });
+  if (signal?.aborted) return;
   let filter = local('videos.filter', 'Alle');
   let sort = local('videos.sort', 'added');
   let folder = '';
@@ -181,8 +183,8 @@ export async function render(view) {
       list = list.filter((v) => v.title.toLowerCase().includes(q) || (v.plex?.originalTitle || '').toLowerCase().includes(q) || (v.tags || []).some((t) => t.toLowerCase().includes(q)) || v.file.toLowerCase().includes(q));
     }
     const by = {
-      added: (a, b) => addedTime(b) - addedTime(a) || (a.sortTitle || a.title).localeCompare(b.sortTitle || b.title, 'de'),
-      title: (a, b) => (a.sortTitle || a.title).localeCompare(b.sortTitle || b.title, 'de', { numeric: true }),
+      added: (a, b) => addedTime(b) - addedTime(a) || compareTitles(a.sortTitle || a.title, b.sortTitle || b.title),
+      title: (a, b) => compareTitles(a.sortTitle || a.title, b.sortTitle || b.title),
       lastPlayed: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0),
       duration: (a, b) => (b.duration || 0) - (a.duration || 0),
       rating: (a, b) => (b.rating || 0) - (a.rating || 0),
@@ -190,13 +192,19 @@ export async function render(view) {
     return list.sort(by);
   };
 
+  let stopFeature;
   function renderFeature() {
+    stopFeature?.();
     const box = view.querySelector('[data-feature]');
-    const cont = videos.filter((v) => v.position > 30 && !v.watched).sort((a, b) => b.lastPlayed - a.lastPlayed)[0];
-    const pick = cont || videos.filter((v) => v.category === 'Film').sort((a, b) => b.added - a.added)[0] || videos[0];
+    let cont, newest;
+    for (const v of videos) {
+      if (v.position > 30 && !v.watched && (!cont || v.lastPlayed > cont.lastPlayed)) cont = v;
+      if (v.category === 'Film' && (!newest || v.added > newest.added)) newest = v;
+    }
+    const pick = cont || newest || videos[0];
     if (!pick) { box.innerHTML = ''; return; }
     box.innerHTML = `<section class="feature">
-      <img class="bgimg" src="${thumbUrl(pick)}" alt="">
+      <canvas class="bgimg" aria-hidden="true"></canvas>
       <div class="content"><div class="kicker">${cont ? 'Weiterschauen' : 'Empfehlung'}</div>
         <h2>${esc(pick.title)}</h2>
         <p>${(pick.plex ? [pick.plex.year || '', fsk(pick.plex.contentRating), (pick.plex.genres || []).slice(0, 2).join(', '), fmtDuration(pick.duration), plexRating(pick.plex)] : [pick.category, fmtDuration(pick.duration), pick.height ? pick.height + 'p' : '']).filter(Boolean).map(esc).join(' · ')}${cont ? ` – noch ${fmtDuration(pick.duration - pick.position)}` : ''}</p>
@@ -204,6 +212,7 @@ export async function render(view) {
         <div class="actions"><button class="btn primary" data-feat-play>${icon('play')} ${cont ? 'Fortsetzen' : 'Abspielen'}</button>
         <button class="btn" data-feat-info>${icon('info')} Infos</button></div></div></section>`;
     hydrateIcons(box);
+    stopFeature = kenBurns(box.querySelector('canvas.bgimg'), thumbUrl(pick));
     box.querySelector('[data-feat-play]').onclick = () => openPlayer({ kind: 'video', videos: [pick], index: 0, onClose: reload });
     box.querySelector('[data-feat-info]').onclick = () => infoVideo(pick);
   }
@@ -214,7 +223,7 @@ export async function render(view) {
         : videos.filter((v) => v.category === f).length;
     const chips = ['Alle', 'Weiterschauen', 'Favoriten', 'Ungesehen', ...CATEGORIES].filter((f) => f === 'Alle' || count(f) > 0 || f === filter);
     view.querySelector('[data-chips]').innerHTML = chips.map((f) => `<button class="chip ${f === filter ? 'active' : ''}" data-f="${f}">${esc(f)} <span class="n">${count(f)}</span></button>`).join('');
-    const folders = [...new Set(videos.map((v) => v.folder))].sort();
+    const folders = [...new Set(videos.map((v) => v.folder).filter(Boolean))].sort();
     const fs = view.querySelector('[data-folder]');
     fs.innerHTML = `<option value="">Alle Ordner</option>` + folders.map((f) => `<option value="${esc(f)}" ${f === folder ? 'selected' : ''}>${esc(f.split('/').slice(-2).join('/'))}</option>`).join('');
     fs.hidden = folders.length < 2;
@@ -222,7 +231,9 @@ export async function render(view) {
     view.querySelector('[data-sub]').textContent = videos.length ? `${videos.length} Titel · ${hours} Stunden Laufzeit` : 'Deine eigene Film- und Videosammlung';
   }
 
+  let stopGrid;
   function renderGrid() {
+    stopGrid?.();
     const list = filtered();
     view.querySelector('[data-count]').textContent = `${list.length} ${list.length === 1 ? 'Titel' : 'Titel'}`;
     if (!videos.length) {
@@ -233,21 +244,31 @@ export async function render(view) {
       return;
     }
     if (!list.length) { grid.innerHTML = `<div class="empty-state"><div class="ei">${icon('search')}</div><h3>Nichts gefunden</h3><p>Ändere Filter oder Suchbegriff.</p></div>`; hydrateIcons(grid); return; }
-    const wrap = el(`<div class="grid-videos stagger ${list.some((v) => v.plex?.thumb) ? 'posters' : ''}"></div>`);
-    list.forEach((v, i) => wrap.append(videoCard(v, i, list, reload)));
+    const wrap = el(`<div class="grid-videos ${list.some((v) => v.plex?.thumb) ? 'posters' : ''}"></div>`);
     grid.replaceChildren(wrap);
+    stopGrid = renderBatches(list.length, (from, to) => {
+      const batch = document.createDocumentFragment();
+      for (let i = from; i < to; i++) batch.append(videoCard(list[i], i, list, reload));
+      wrap.append(batch);
+      return wrap.lastElementChild;
+    }, 28);
   }
 
   async function reload() {
+    if (disposed) return;
     videos = await api('/api/videos');
+    if (disposed) return;
     renderFeature(); renderChips(); renderGrid();
   }
   renderFeature(); renderChips(); renderGrid();
 
   // Einlesefortschritt anzeigen
-  let pollTimer = 0;
+  let pollTimer = 0, disposed = false;
   async function pollScan(force = false) {
+    if (disposed) return;
+    clearTimeout(pollTimer);
     const st = await api('/api/state');
+    if (disposed) return;
     const s = st.scan.videos;
     const box = view.querySelector('[data-scan]');
     if (s.running) {
@@ -289,5 +310,58 @@ export async function render(view) {
     pollScan(true);
   });
 
-  return () => { clearTimeout(pollTimer); stopDrop(); };
+  return () => { disposed = true; clearTimeout(pollTimer); stopGrid?.(); stopFeature?.(); stopDrop(); };
+}
+
+// Langsamer Zoom des Plakats (24 s vor und zurück, 105 % → 118 %) auf einer Zeichenfläche:
+// WebKit rundet ein bewegtes <img> auf ganze Bildpunkte (gemessen: Sprünge vor und zurück = Zittern),
+// die Zeichenfläche zeichnet Bruchteile von Bildpunkten weich.
+function kenBurns(cv, src) {
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const img = new Image();
+  img.src = src;
+  const T = 24000;
+  const ease = (x) => 0.5 - Math.cos(Math.PI * x) / 2;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const still = () => document.documentElement.classList.contains('no-anim') || motion.matches;
+  let raf = 0, visible = false, disposed = false;
+  function schedule() {
+    if (!disposed && !raf && visible && img.naturalWidth) raf = requestAnimationFrame(frame);
+  }
+  const size = new ResizeObserver(([entry]) => {
+    const dpr = devicePixelRatio || 1;
+    cv.width = Math.round(entry.contentRect.width * dpr);
+    cv.height = Math.round(entry.contentRect.height * dpr);
+    schedule();
+  });
+  const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; schedule(); });
+  size.observe(cv);
+  visibility.observe(cv);
+  img.onload = schedule;
+  motion.addEventListener('change', schedule);
+  function frame(now) {
+    raf = 0;
+    if (!visible || disposed) return;
+    if (!still()) schedule();
+    const W = cv.width, H = cv.height;
+    if (!W || !H || document.hidden || !document.getElementById('player').hidden) return;
+    let s = 1, t = 0;
+    if (!still()) { const ph = (now / T) % 2; const p = ease(ph < 1 ? ph : 2 - ph); s = 1.05 + 0.13 * p; t = -0.02 * p; }
+    const cover = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * cover, dh = img.naturalHeight * cover;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(W / 2, H / 2); ctx.scale(s, s); ctx.translate(t * W, t * H); // wie CSS scale(s) translate(t)
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  }
+  return () => {
+    disposed = true;
+    cancelAnimationFrame(raf);
+    size.disconnect();
+    visibility.disconnect();
+    motion.removeEventListener('change', schedule);
+  };
 }

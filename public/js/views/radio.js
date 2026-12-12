@@ -1,7 +1,7 @@
 // Radio: Sender entdecken (radio-browser.info), Favoriten, zuletzt gehört, eigene Sender
 import { api, esc, icon, toast, modal, confirmDialog, menu, menuAt, debounce, hydrateIcons, colorsFor, initials, setIcon } from '../ui.js';
 import { playStation, currentStation, radioState, toggleFav, isFav, refreshFavs, stopRadio, getAnalyser } from '../radio-player.js';
-import { Visualizer, VIZ_STYLES } from '../visualizer.js';
+import { mountVisualizer, VIZ_STYLES } from '../visualizer.js';
 import { store, local, setLocal, saveSettings } from '../store.js';
 
 const GENRES = [
@@ -13,7 +13,7 @@ const GENRES = [
 ];
 const COUNTRIES = [['DE', 'Deutschland'], ['AT', 'Österreich'], ['CH', 'Schweiz'], ['', 'Weltweit'], ['GB', 'Großbritannien'], ['US', 'USA'], ['FR', 'Frankreich'], ['IT', 'Italien'], ['ES', 'Spanien'], ['NL', 'Niederlande'], ['TR', 'Türkei'], ['PL', 'Polen'], ['GR', 'Griechenland']];
 
-export async function render(view) {
+export async function render(view, _params, signal) {
   let tab = local('radio.tab', 'discover');
   let country = store.settings?.radioCountry ?? 'DE';
   let genre = '';
@@ -38,62 +38,42 @@ export async function render(view) {
   const hero = view.querySelector('[data-hero]');
 
   // Kopfbereich: Visualisierung im Hintergrund (bleibt bestehen), Inhalt wird bei Änderungen neu gezeichnet
+  let heroViz, heroStation, heroPlaying;
   let vizStyle = local('radio.viz', 'neon');
   hero.innerHTML = `<canvas class="hero-viz" aria-hidden="true"></canvas><div class="rh-content"></div>
     <div class="rh-viz-pick" hidden><select data-viz data-tip="Art der Klang-Visualisierung">${VIZ_STYLES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>`;
   const heroContent = hero.querySelector('.rh-content');
   const vizSel = hero.querySelector('[data-viz]');
   vizSel.value = vizStyle;
-  vizSel.addEventListener('change', () => { vizStyle = vizSel.value; setLocal('radio.viz', vizStyle); });
+  vizSel.addEventListener('change', () => { vizStyle = vizSel.value; setLocal('radio.viz', vizStyle); heroViz?.sync(); });
 
   function renderHero() {
     const s = currentStation();
+    if (s && s === heroStation && heroPlaying === radioState.playing) {
+      heroContent.querySelector('p').textContent = radioState.title ? '♪ ' + radioState.title : (s.tags || []).join(' · ') || s.country || '';
+      return;
+    }
+    heroStation = s;
+    heroPlaying = radioState.playing;
     const [a, b] = colorsFor(s?.name || 'Medina');
     heroContent.innerHTML = s ? `
       <div class="vinyl ${radioState.playing ? 'playing' : ''}">${s.favicon ? `<img src="${esc(s.favicon)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>
       <div style="flex:1;min-width:0"><div class="rb-live"><span class="dot"></span>${radioState.playing ? 'JETZT LÄUFT' : 'PAUSIERT'}</div>
         <h2>${esc(s.name)}</h2><p>${radioState.title ? '♪ ' + esc(radioState.title) : esc((s.tags || []).join(' · ') || s.country || '')}</p></div>
       <button class="play-btn big" data-hero-play>${icon(radioState.playing ? 'pause' : 'play')}</button>`
-      : `<div class="vinyl" style="background:repeating-radial-gradient(circle,#111 0 2px,#1c1c1c 2px 4px)"></div>
+      : `<div class="area-art" aria-hidden="true"></div>
       <div><h2>Was möchtest du hören?</h2><p>Wähle ein Genre, suche nach einem Sender oder starte einen deiner Favoriten.</p></div>`;
     hero.style.background = s ? `linear-gradient(120deg, ${a}55, ${b}33)` : '';
     hero.classList.toggle('has-station', !!s);
+    heroViz?.stop();
+    heroViz = s && mountVisualizer(hero.querySelector('.hero-viz'), {
+      kind: 'radio', anchor: heroContent.querySelector('.vinyl'), style: () => vizStyle,
+      source: () => radioState.playing ? getAnalyser()?.analyser : null
+    });
     hero.querySelector('.rh-viz-pick').hidden = !s;
     hydrateIcons(heroContent);
     heroContent.querySelector('[data-hero-play]')?.addEventListener('click', () => document.getElementById('rb-play').click());
   }
-
-  // Zeichenschleife für die Visualisierung
-  const viz = new Visualizer();
-  const canvas = hero.querySelector('.hero-viz');
-  const g2 = canvas.getContext('2d');
-  let freqArr = null, waveArr = null, vizRaf = 0;
-  const vizLoop = (now) => {
-    vizRaf = requestAnimationFrame(vizLoop);
-    if (document.hidden || !currentStation()) { if (canvas.width) g2.clearRect(0, 0, canvas.width, canvas.height); return; }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(canvas.clientWidth * dpr), chh = Math.round(canvas.clientHeight * dpr);
-    if (canvas.width !== cw || canvas.height !== chh) { canvas.width = cw; canvas.height = chh; }
-    const an = getAnalyser();
-    let data = null;
-    if (an && radioState.playing) {
-      if (!freqArr || freqArr.length !== an.analyser.frequencyBinCount) { freqArr = new Uint8Array(an.analyser.frequencyBinCount); waveArr = new Uint8Array(an.analyser.fftSize); }
-      an.analyser.getByteFrequencyData(freqArr);
-      an.analyser.getByteTimeDomainData(waveArr);
-      data = { freq: freqArr, wave: waveArr };
-    }
-    const cs = getComputedStyle(document.documentElement);
-    const colors = [cs.getPropertyValue('--radio-1').trim() || '#7f5cff', cs.getPropertyValue('--radio-2').trim() || '#19e3ff'];
-    const vinyl = heroContent.querySelector('.vinyl');
-    let opts = {};
-    if (vinyl) {
-      const hr = hero.getBoundingClientRect(), vr = vinyl.getBoundingClientRect();
-      opts = { cx: (vr.left - hr.left + vr.width / 2) * dpr, cy: (vr.top - hr.top + vr.height / 2) * dpr, r: (vr.width / 2 + 4) * dpr };
-    }
-    g2.setTransform(1, 0, 0, 1, 0, 0);
-    viz.draw(vizStyle, g2, canvas.width, canvas.height, data, colors, now / 1000, opts);
-  };
-  vizRaf = requestAnimationFrame(vizLoop);
 
   function stationCard(s, i) {
     const [a, b] = colorsFor(s.name);
@@ -102,7 +82,7 @@ export async function render(view) {
     // vollständige Angaben als Tooltip (Name wird in der Karte oft abgeschnitten)
     const tipLines = [s.name, [s.country || s.countrycode, s.language].filter(Boolean).join(' · '), (s.tags || []).join(' · '),
       [s.codec, s.bitrate ? `${s.bitrate} kbit/s` : ''].filter(Boolean).join(' · ')].filter((l) => l && l.trim());
-    return `<div class="card station ${playing ? 'playing' : ''}" data-i="${i}" style="--i:${i}" tabindex="0" data-tip="${esc(tipLines.join('\n'))}">
+    return `<div class="card station ${playing ? 'playing' : ''}" data-i="${i}" tabindex="0" data-tip="${esc(tipLines.join('\n'))}">
       <div class="cover" style="--fa:${a};--fb:${b}">
         ${s.favicon ? `<img src="${esc(s.favicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='<span class=letter>${esc(initials(s.name))}</span>'">` : `<span class="letter">${esc(initials(s.name))}</span>`}
         <div class="bars">${[0, 1, 2, 3].map((k) => `<span style="--i:${k};height:${30 + k * 15}%"></span>`).join('')}</div>
@@ -118,7 +98,7 @@ export async function render(view) {
   let currentList = [];
   function renderList(list, { more = false, emptyHtml = '' } = {}) {
     currentList = list;
-    const html = list.length ? `<div class="grid-stations stagger">${list.map(stationCard).join('')}</div>
+    const html = list.length ? `<div class="grid-stations">${list.map(stationCard).join('')}</div>
       ${more ? `<div style="text-align:center;margin-top:24px"><button class="btn" data-more-results>${icon('chevron-down')} Mehr Sender laden</button></div>` : ''}` : emptyHtml;
     return html;
   }
@@ -129,7 +109,7 @@ export async function render(view) {
           <label class="search" style="flex:1;max-width:460px">${icon('search')}<input class="input" type="search" placeholder="Sender, Stadt oder Stil suchen …" data-q value="${esc(query)}"></label>
           <select data-country>${COUNTRIES.map(([c, n]) => `<option value="${c}" ${c === country ? 'selected' : ''}>${n}</option>`).join('')}</select>
         </div>
-        <div class="genre-grid stagger">${GENRES.map(([n, t, a, b], i) => `<button class="genre ${genre === t ? 'active' : ''}" data-genre="${esc(t)}" style="--ga:${a};--gb:${b};--i:${i}">${esc(n)}</button>`).join('')}</div>
+        <div class="genre-grid">${GENRES.map(([n, t, a, b]) => `<button class="genre ${genre === t ? 'active' : ''}" data-genre="${esc(t)}" style="--ga:${a};--gb:${b}">${esc(n)}</button>`).join('')}</div>
         <div class="section-head"><h2><span class="bar"></span><span data-title></span></h2></div>
         <div data-results><div class="grid-stations">${Array.from({ length: 12 }, () => '<div class="skeleton" style="height:88px"></div>').join('')}</div></div>`;
       hydrateIcons(body);
@@ -142,8 +122,13 @@ export async function render(view) {
     await loadResults(append);
   }
 
+  let browseRequest;
   async function loadResults(append = false) {
+    browseRequest?.abort();
+    browseRequest = new AbortController();
+    const { signal } = browseRequest;
     const box = body.querySelector('[data-results]');
+    if (!box) return;
     const title = body.querySelector('[data-title]');
     const cName = (COUNTRIES.find(([c]) => c === country) || [, 'Weltweit'])[1];
     const gName = (GENRES.find((g) => g[1] === genre) || [''])[0];
@@ -153,7 +138,8 @@ export async function render(view) {
     if (genre) p.set('tag', genre);
     if (query) p.set('name', query);
     try {
-      const list = await api('/api/radio/browse?' + p);
+      const list = await api('/api/radio/browse?' + p, { signal });
+      if (signal.aborted) return;
       results = append ? [...results, ...list] : list;
       box.innerHTML = renderList(results, {
         more: list.length === 60,
@@ -161,6 +147,7 @@ export async function render(view) {
       });
       hydrateIcons(box);
     } catch (e) {
+      if (signal.aborted) return;
       box.innerHTML = `<div class="empty-state"><div class="ei">${icon('wifi')}</div><h3>Radioverzeichnis nicht erreichbar</h3><p>${esc(e.message)}</p><button class="btn primary" data-retry>Erneut versuchen</button></div>`;
       hydrateIcons(box);
       box.querySelector('[data-retry]').onclick = () => loadResults();
@@ -169,6 +156,7 @@ export async function render(view) {
 
   async function renderFavs() {
     saved = await api('/api/radio/stations');
+    if (tab !== 'favs') return;
     const favs = saved.filter((s) => s.favorite);
     body.innerHTML = renderList(favs, {
       emptyHtml: `<div class="empty-state"><div class="ei">${icon('heart')}</div><h3>Noch keine Favoriten</h3><p>Tippe bei einem Sender auf das Herz, dann landet er hier – und auf deiner Startseite.</p><button class="btn primary" data-tab="discover">${icon('search')} Sender entdecken</button></div>`,
@@ -177,6 +165,7 @@ export async function render(view) {
   }
   async function renderRecent() {
     const h = await api('/api/home');
+    if (tab !== 'recent') return;
     recent = h.recentStations;
     body.innerHTML = renderList(recent, {
       emptyHtml: `<div class="empty-state"><div class="ei">${icon('clock')}</div><h3>Noch nichts gehört</h3><p>Hier erscheinen die Sender, die du zuletzt gehört hast.</p></div>`,
@@ -185,6 +174,7 @@ export async function render(view) {
   }
 
   function showTab(t) {
+    browseRequest?.abort();
     tab = t;
     setLocal('radio.tab', t);
     view.querySelectorAll('[data-tabs] button').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
@@ -193,8 +183,9 @@ export async function render(view) {
     else renderRecent();
   }
 
-  renderHero();
   await refreshFavs();
+  if (signal?.aborted) return;
+  renderHero();
   showTab(tab);
 
   // --- Ereignisse
@@ -298,5 +289,5 @@ export async function render(view) {
     });
   };
   window.addEventListener('radio:change', onChange);
-  return () => { window.removeEventListener('radio:change', onChange); cancelAnimationFrame(vizRaf); };
+  return () => { browseRequest?.abort(); window.removeEventListener('radio:change', onChange); heroViz?.stop(); };
 }

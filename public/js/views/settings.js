@@ -1,9 +1,10 @@
 // Einstellungen: Farbwelt, Animationen, Bibliotheksordner, Senderliste, Tastenkürzel
 import { api, esc, icon, toast, confirmDialog, pickFolder, hydrateIcons } from '../ui.js';
 import { store, saveSettings, local, setLocal } from '../store.js';
+import { mountPanorama } from '../panorama.js';
 import { applySettings } from '../main.js';
 import { xmasCountdownValue } from '../festive.js';
-import { setMode, isCollapsed, setCollapsed } from '../controls.js';
+import { setMode, isCollapsed, setCollapsed, currentZoom, setZoom } from '../controls.js';
 
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -22,31 +23,33 @@ const THEMES = [
   ['sunset', 'Sonnenuntergang', 'linear-gradient(135deg,#be123c,#ea580c,#ca8a04)'],
   ['ozean', 'Ozean', 'linear-gradient(135deg,#0e7490,#047857,#1d4ed8)'],
   ['mitternacht', 'Mitternacht', 'linear-gradient(135deg,#0c0c11,#312e81,#172554)'],
+  ['graphit', 'Graphit', 'linear-gradient(135deg,#10141a,#334155 55%,#5eead4)'],
   ['weihnachten', 'Weihnachten', 'linear-gradient(135deg,#7f1d1d,#14532d 55%,#a16207)'],
   ['silvester', 'Silvester', 'linear-gradient(135deg,#1e1b4b,#701a75 50%,#a16207)'],
   ['party', 'Party', 'linear-gradient(135deg,#ff2bd6,#6b21a8 45%,#0891b2 75%,#b6ff2b)'],
 ];
 
-export async function render(view) {
-  const st = await api('/api/state');
+export async function render(view, _params, signal) {
+  const st = await api('/api/state', { signal });
+  if (signal?.aborted) return;
   store.settings = st.settings;
   const s = store.settings;
 
   const xcdRaw = xmasCountdownValue(true);
   const xcd = { on: xcdRaw.on, date: xcdRaw.value.slice(0, 10), time: xcdRaw.value.slice(11, 16) };
-  view.innerHTML = `<div class="page">
+  view.innerHTML = `<div class="page settings-page">
     <header class="page-head"><div><h1><span class="grad">Einstellungen</span></h1><p>Gestalte Medina nach deinem Geschmack und lege fest, wo deine Medien liegen.</p></div></header>
-    <div class="settings-grid stagger">
-      <section class="panel" style="--i:0">
+    <div class="settings-grid">
+      <section class="panel">
         <h3>${icon('sparkles')} Farbwelt</h3><p>Die Farben von Hintergrund und Akzenten.</p>
-        <div class="theme-grid">${THEMES.map(([id, n, g]) => `<div class="theme-opt ${s.theme === id ? 'active' : ''}" data-theme="${id}"><div class="sw" style="background:${g}"></div>${n}</div>`).join('')}</div>
+        <div class="theme-grid">${THEMES.map(([id, n, g]) => `<button aria-pressed="${s.theme === id}" class="theme-opt ${s.theme === id ? 'active' : ''}" data-theme="${id}"><span class="sw" style="background:${g}"></span>${n}</button>`).join('')}</div>
         <div class="setting-row xmas-row" data-xmas-row style="margin-top:16px;border-top:1px solid var(--stroke)" ${s.theme === 'weihnachten' ? '' : 'hidden'}>
           <div>Weihnachts-Countdown<small>Bis wann der Countdown läuft – dann kommt die Bescherung</small></div>
           <div class="xmas-cd">
-            <select data-xcd="day" aria-label="Tag" style="width:82px">${Array.from({ length: 31 }, (_, i) => `<option value="${pad2(i + 1)}" ${+xcd.date.slice(8, 10) === i + 1 ? 'selected' : ''}>${i + 1}.</option>`).join('')}</select>
-            <select data-xcd="month" aria-label="Monat" style="width:132px">${MONTHS.map((m, i) => `<option value="${pad2(i + 1)}" ${+xcd.date.slice(5, 7) === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select>
-            <select data-xcd="hour" aria-label="Stunde" style="width:106px">${Array.from({ length: 24 }, (_, i) => `<option value="${pad2(i)}" ${+xcd.time.slice(0, 2) === i ? 'selected' : ''}>${pad2(i)} Uhr</option>`).join('')}</select>
-            <select data-xcd="min" aria-label="Minute" style="width:84px">${Array.from({ length: 12 }, (_, i) => i * 5).map((m) => `<option value="${pad2(m)}" ${+xcd.time.slice(3, 5) === m ? 'selected' : ''}>:${pad2(m)}</option>`).join('')}</select>
+            <span class="xcd-grp"><select data-xcd="day" aria-label="Tag" style="width:82px">${Array.from({ length: 31 }, (_, i) => `<option value="${pad2(i + 1)}" ${+xcd.date.slice(8, 10) === i + 1 ? 'selected' : ''}>${i + 1}.</option>`).join('')}</select>
+            <select data-xcd="month" aria-label="Monat" style="width:132px">${MONTHS.map((m, i) => `<option value="${pad2(i + 1)}" ${+xcd.date.slice(5, 7) === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></span>
+            <span class="xcd-grp"><select data-xcd="hour" aria-label="Stunde" style="width:106px">${Array.from({ length: 24 }, (_, i) => `<option value="${pad2(i)}" ${+xcd.time.slice(0, 2) === i ? 'selected' : ''}>${pad2(i)} Uhr</option>`).join('')}</select>
+            <select data-xcd="min" aria-label="Minute" style="width:84px">${Array.from({ length: 12 }, (_, i) => i * 5).map((m) => `<option value="${pad2(m)}" ${+xcd.time.slice(3, 5) === m ? 'selected' : ''}>:${pad2(m)}</option>`).join('')}</select></span>
             <label class="switch" title="Countdown anzeigen"><input type="checkbox" data-xcd-on ${xcd.on ? 'checked' : ''}><span></span></label>
           </div>
         </div>
@@ -61,13 +64,21 @@ export async function render(view) {
           <div>Effekte auf diesem Gerät<small>Nur am Fernseher: „Flüssig“ zeichnet die Effekte sparsamer, damit nichts ruckelt</small></div>
           <select data-perf aria-label="Effekte auf diesem Gerät" style="width:230px"><option value="lite">Flüssig (für Fernseher)</option><option value="full">Volle Qualität</option></select>
         </div>
-        <div class="setting-row" style="margin-top:16px;border-top:1px solid var(--stroke)">
+        <div class="setting-row" data-wrap-row style="margin-top:16px;border-top:1px solid var(--stroke)">
           <div>Darstellung<small>Helles oder dunkles Design – auch über den Knopf oben rechts</small></div>
           <div class="tabs" data-modes>
             <button data-mode-opt="light">${icon('sun', 'icon-sm')} Hell</button>
             <button data-mode-opt="dark">${icon('moon', 'icon-sm')} Dunkel</button>
             <button data-mode-opt="system">${icon('monitor', 'icon-sm')} System</button>
           </div>
+        </div>
+        <div class="setting-row scene-setting">
+          <div>Startbild<small>Panorama auf diesem Gerät</small></div>
+          <div class="panoramas" role="group" aria-label="Startbild"></div>
+        </div>
+        <div class="setting-row" data-pc-only data-zoom-row>
+          <div>Ansichtsgröße<small>Alles gleichmäßig größer oder kleiner · Strg + Plus / Minus / 0</small></div>
+          <div class="tabs" data-zooms></div>
         </div>
         <div class="setting-row">
           <div>Seitenleiste eingeklappt<small>Nur Symbole zeigen · Strg+B</small></div>
@@ -79,44 +90,45 @@ export async function render(view) {
         </div>
       </section>
 
-      <section class="panel" data-pc-only style="--i:1;--c1:var(--video-1);--c2:var(--video-2)">
+      <div class="settings-more">
+      <section class="panel" data-pc-only style="--c1:var(--video-1);--c2:var(--video-2)">
         <h3>${icon('film')} Ordner für Filme &amp; Videos</h3><p>Medina durchsucht diese Ordner samt Unterordnern.</p>
         <div class="folder-list" data-folders="videoFolders"></div>
-        <div style="display:flex;gap:10px"><button class="btn" data-add="videoFolders">${icon('plus')} Ordner hinzufügen</button>
+        <div class="folder-actions"><button class="btn" data-add="videoFolders">${icon('plus')} Ordner hinzufügen</button>
         <button class="btn" data-scan="videos">${icon('refresh')} Neu einlesen</button></div>
         <p class="muted" style="font-size:13px;margin:12px 0 0">${st.counts.videos} Videos in der Bibliothek</p>
         <div class="setting-row" style="margin-top:14px;border-top:1px solid var(--stroke)" data-plex></div>
       </section>
 
-      <section class="panel" data-pc-only style="--i:2;--c1:var(--music-1);--c2:var(--music-2)">
+      <section class="panel" data-pc-only style="--c1:var(--music-1);--c2:var(--music-2)">
         <h3>${icon('music')} Ordner für Musik</h3><p>Titel, Interpret und Album werden aus den Dateien gelesen, sonst aus dem Dateinamen („Interpret - Titel“).</p>
         <div class="folder-list" data-folders="musicFolders"></div>
-        <div style="display:flex;gap:10px"><button class="btn" data-add="musicFolders">${icon('plus')} Ordner hinzufügen</button>
+        <div class="folder-actions"><button class="btn" data-add="musicFolders">${icon('plus')} Ordner hinzufügen</button>
         <button class="btn" data-scan="music">${icon('refresh')} Neu einlesen</button></div>
         <p class="muted" style="font-size:13px;margin:12px 0 0">${st.counts.tracks || 0} Musiktitel in der Bibliothek</p>
       </section>
 
-      <section class="panel" data-pc-only style="--i:2;--c1:var(--photo-1);--c2:var(--photo-2)">
+      <section class="panel" data-pc-only style="--c1:var(--photo-1);--c2:var(--photo-2)">
         <h3>${icon('image')} Ordner für Fotos</h3><p>Fotos werden nach Aufnahmedatum sortiert (aus den Bilddaten, sonst Dateidatum).</p>
         <div class="folder-list" data-folders="photoFolders"></div>
-        <div style="display:flex;gap:10px"><button class="btn" data-add="photoFolders">${icon('plus')} Ordner hinzufügen</button>
+        <div class="folder-actions"><button class="btn" data-add="photoFolders">${icon('plus')} Ordner hinzufügen</button>
         <button class="btn" data-scan="photos">${icon('refresh')} Neu einlesen</button></div>
         <p class="muted" style="font-size:13px;margin:12px 0 0">${st.counts.photos} Fotos in der Bibliothek</p>
       </section>
 
-      <section class="panel" data-pc-only data-remote-panel style="--i:3;--c1:var(--accent-2);--c2:var(--accent-1)">
+      <section class="panel" data-pc-only data-remote-panel style="--c1:var(--accent-2);--c2:var(--accent-1)">
         <h3>${icon('monitor')} Fernseher</h3><p>Medina auf dem Fernseher (z. B. Samsung-TV) im Browser öffnen – über dein Heimnetz.</p>
         <div class="setting-row"><div>Im Heimnetz freigeben<small>Andere Geräte brauchen einmalig die PIN</small></div>
           <label class="switch"><input type="checkbox" data-remote-on><span></span></label></div>
         <div data-remote-info></div>
       </section>
-      <section class="panel" data-pc-only style="--i:3;--c1:var(--tv-1);--c2:var(--tv-2)">
+      <section class="panel" data-pc-only style="--c1:var(--tv-1);--c2:var(--tv-2)">
         <h3>${icon('tv')} Fernsehen</h3><p>${st.counts.channels} Sender in deiner Liste.</p>
         <div class="setting-row"><div>Senderliste zurücksetzen<small>Stellt die mitgelieferten öffentlich-rechtlichen Sender wieder her. Eigene und importierte Sender werden entfernt.</small></div>
           <button class="btn danger small" data-reset-tv>Zurücksetzen</button></div>
       </section>
 
-      <section class="panel" style="--i:4">
+      <section class="panel">
         <h3>${icon('info')} Tastenkürzel</h3><p>Im Fernseh- und Videoplayer:</p>
         <div class="setting-row"><span>Wiedergabe / Pause</span><span class="kbd">Leertaste</span></div>
         <div class="setting-row"><span>Sender wechseln</span><span><span class="kbd">↑</span> <span class="kbd">↓</span></span></div>
@@ -130,7 +142,7 @@ export async function render(view) {
         <div class="setting-row"><span>App im Vollbild</span><span class="kbd">F11</span></div>
       </section>
 
-      <section class="panel" style="--i:5">
+      <section class="panel">
         <h3>${icon('folder')} Über Medina</h3>
         <p>Version 1.0 · Deine Daten bleiben auf diesem Rechner.</p>
         <div class="setting-row"><span>Einstellungen &amp; Bibliothek</span><span class="muted">~/.config/medina</span></div>
@@ -138,8 +150,10 @@ export async function render(view) {
         <div class="setting-row"><span>TV-Senderlisten</span><span class="muted">iptv-org</span></div>
         <div class="setting-row"><span>Radioverzeichnis</span><span class="muted">radio-browser.info</span></div>
       </section>
+      </div>
     </div></div>`;
 
+  mountPanorama(view);
   const markMode = () => view.querySelectorAll('[data-mode-opt]').forEach((b) => b.classList.toggle('active', b.dataset.modeOpt === (store.settings.mode || 'dark')));
   markMode();
   const onMode = () => markMode();
@@ -159,15 +173,30 @@ export async function render(view) {
     }
   };
   renderFolders();
+  // Ansichtsgröße: feste Stufen wie in Sendma; ein per Strg +/- gewählter Zwischenwert erscheint zusätzlich
+  const drawZoom = () => {
+    const cur = currentZoom();
+    const opts = [0.8, 0.9, 1, 1.1, 1.2];
+    const list = opts.some((v) => Math.abs(cur - v) < 0.001) ? opts : [...opts, cur].sort((a, b) => a - b);
+    view.querySelector('[data-zooms]').innerHTML = list.map((v) => `<button data-zoom-opt="${v}" class="${Math.abs(cur - v) < 0.001 ? 'active' : ''}">${Math.round(v * 100)} %</button>`).join('');
+  };
+  drawZoom();
+  addEventListener('zoom:change', drawZoom);
 
   view.addEventListener('click', async (e) => {
     const mo = e.target.closest('[data-mode-opt]');
     if (mo) { await setMode(mo.dataset.modeOpt); markMode(); return; }
+    const zo = e.target.closest('[data-zoom-opt]');
+    if (zo) { setZoom(Number(zo.dataset.zoomOpt)); return; }
     const th = e.target.closest('.theme-opt[data-theme]');
     if (th) {
       await saveSettings({ theme: th.dataset.theme });
       applySettings();
-      view.querySelectorAll('.theme-opt').forEach((o) => o.classList.toggle('active', o === th));
+      mountPanorama(view);
+      view.querySelectorAll('.theme-opt').forEach((o) => {
+        o.classList.toggle('active', o === th);
+        o.setAttribute('aria-pressed', String(o === th));
+      });
       view.querySelector('[data-xmas-row]').hidden = th.dataset.theme !== 'weihnachten';
       view.querySelector('[data-party-row]').hidden = th.dataset.theme !== 'party';
       return;
@@ -313,5 +342,5 @@ export async function render(view) {
     await saveSettings({ animations: e.target.checked });
     applySettings();
   });
-  return () => { clearTimeout(plexTimer); clearTimeout(pinTimer); window.removeEventListener('mode:change', onMode); window.removeEventListener('sidebar:change', onSide); };
+  return () => { clearTimeout(plexTimer); clearTimeout(pinTimer); window.removeEventListener('mode:change', onMode); window.removeEventListener('sidebar:change', onSide); removeEventListener('zoom:change', drawZoom); };
 }

@@ -1,17 +1,20 @@
 // Musik: Titel, Alben, Interpreten, Playlists, Lieblingstitel – mit Detailseiten
-import { api, esc, icon, el, toast, modal, confirmDialog, promptDialog, menu, menuAt, debounce, hydrateIcons, fmtTime, fmtSize, fmtDate, colorsFor, initials } from '../ui.js';
+import { api, renderBatches, esc, icon, el, toast, modal, confirmDialog, promptDialog, menu, menuAt, debounce, hydrateIcons, fmtTime, fmtSize, fmtDate, colorsFor, initials } from '../ui.js';
 import { local, setLocal } from '../store.js';
 import { viewControl } from '../viewctl.js';
 import { playTracks, playNext, addToQueue, currentTrack, isMusicPlaying, coverHtml, getMusicAnalyser } from '../music-player.js';
-import { Visualizer, VIZ_STYLES } from '../visualizer.js';
+import { mountVisualizer, VIZ_STYLES } from '../visualizer.js';
 import { enableDropUpload, uploadFiles } from './upload.js';
 
+const compare = new Intl.Collator('de').compare;
+const numeric = new Intl.Collator('de', { numeric: true }).compare;
 const NO_ALBUM = 'Einzeltitel';
 const albumKey = (t) => `${t.albumArtist || t.artist}\u0001${t.album || NO_ALBUM}`;
 const fmtLen = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} Std. ${m % 60} Min.` : `${m} Min.`; };
 
-export async function render(view, params = []) {
-  let [tracks, playlists] = await Promise.all([api('/api/music'), api('/api/playlists')]);
+export async function render(view, params = [], signal) {
+  let [tracks, playlists] = await Promise.all([api('/api/music', { signal }), api('/api/playlists', { signal })]);
+  if (signal?.aborted) return;
   const detail = params[0] && params[1] ? { kind: params[0], id: params.slice(1).join('/') } : null;
   let tab = local('music.tab', 'tracks');
   let sort = local('music.sort', 'artist');
@@ -23,7 +26,7 @@ export async function render(view, params = []) {
     <header class="page-head">
       <div><h1><span class="grad">Musik</span></h1><p data-sub></p></div>
       <div class="head-actions">
-        <label class="search">${icon('search')}<input class="input" type="search" placeholder="Titel, Interpret oder Album suchen …" data-q></label>
+        <label class="search">${icon('search')}<input class="input" type="search" placeholder="Titel, Interpret, Album …" data-q></label>
         <button class="btn" data-act="scan" title="Musikordner neu einlesen">${icon('refresh')}</button>
         <button class="btn primary" data-act="upload">${icon('upload')} Importieren</button>
         <input type="file" accept="audio/*,.flac,.opus,.m4a,.wma" multiple hidden data-file>
@@ -47,7 +50,7 @@ export async function render(view, params = []) {
       if (t.year && (!a.year || t.year < a.year)) a.year = t.year;
     }
     for (const a of m.values()) a.tracks.sort(byTrackNo);
-    return [...m.values()].sort((a, b) => a.artist.localeCompare(b.artist, 'de') || a.name.localeCompare(b.name, 'de'));
+    return [...m.values()].sort((a, b) => compare(a.artist, b.artist) || compare(a.name, b.name));
   };
   const artists = () => {
     const m = new Map();
@@ -56,18 +59,18 @@ export async function render(view, params = []) {
       if (!m.has(n)) m.set(n, { name: n, tracks: [] });
       m.get(n).tracks.push(t);
     }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    return [...m.values()].sort((a, b) => compare(a.name, b.name));
   };
-  const byTrackNo = (a, b) => (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || a.title.localeCompare(b.title, 'de');
+  const byTrackNo = (a, b) => (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || compare(a.title, b.title);
   const SORTS = {
-    artist: (a, b) => a.artist.localeCompare(b.artist, 'de') || (a.album || '').localeCompare(b.album || '', 'de') || byTrackNo(a, b),
-    title: (a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }),
-    album: (a, b) => (a.album || '~').localeCompare(b.album || '~', 'de') || byTrackNo(a, b),
+    artist: (a, b) => compare(a.artist, b.artist) || compare(a.album || '', b.album || '') || byTrackNo(a, b),
+    title: (a, b) => numeric(a.title, b.title),
+    album: (a, b) => compare(a.album || '~', b.album || '~') || byTrackNo(a, b),
     added: (a, b) => b.added - a.added,
     plays: (a, b) => (b.plays || 0) - (a.plays || 0) || (b.lastPlayed || 0) - (a.lastPlayed || 0),
     lastPlayed: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0),
     duration: (a, b) => (b.duration || 0) - (a.duration || 0),
-    bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999) || a.artist.localeCompare(b.artist, 'de') || a.title.localeCompare(b.title, 'de'),
+    bpm: (a, b) => (a.bpm || 999) - (b.bpm || 999) || compare(a.artist, b.artist) || compare(a.title, b.title),
   };
   // ---------------------------------------------------------------- BPM-Auswahl
   const BPM_RANGES = [[0, 109, 'bis 109'], [110, 119, '110–119'], [120, 124, '120–124'], [125, 129, '125–129'], [130, 134, '130–134'], [135, 139, '135–139'], [140, 149, '140–149'], [150, 999, 'ab 150']];
@@ -98,10 +101,12 @@ export async function render(view, params = []) {
   };
 
   // ---------------------------------------------------------------- Bausteine
-  function trackRows(list, { numbers = 'index', playlist = null } = {}) {
-    shown = list;
+  function trackRows(list, { numbers = 'index', playlist = null, offset = 0 } = {}) {
+    if (!offset && detail) shown = list;
     const cur = currentTrack();
-    return `<div class="tracklist">${list.map((t, i) => `
+    return `<div class="tracklist">${list.map((t, j) => {
+      const i = offset + j;
+      return `
       <div class="track-row ${cur && cur.id === t.id ? 'playing' : ''}" data-i="${i}" ${playlist ? 'draggable="true"' : ''} tabindex="0">
         <span class="tr-num"><span class="n">${numbers === 'track' && t.track ? t.track : i + 1}</span><span class="tr-play">${icon('play', 'icon-sm')}</span><span class="tr-bars"><i></i><i></i><i></i></span></span>
         ${coverHtml(t, 'sm')}
@@ -111,20 +116,22 @@ export async function render(view, params = []) {
         <button class="icon-btn tr-fav ${t.favorite ? 'on' : ''}" data-fav title="${t.favorite ? 'Aus Lieblingstiteln entfernen' : 'Zu Lieblingstiteln'}">${icon(t.favorite ? 'heart-fill' : 'heart', 'icon-sm')}</button>
         <span class="tr-dur">${fmtTime(t.duration)}</span>
         <button class="icon-btn tr-more" data-more title="Mehr">${icon('more', 'icon-sm')}</button>
-      </div>`).join('')}</div>`;
+      </div>`; }).join('')}</div>`;
   }
 
   // Titel als Kacheln (Cover, Titel, Interpret) – gleiche Klicks wie in der Liste
-  function trackTiles(list) {
-    shown = list;
+  function trackTiles(list, { offset = 0 } = {}) {
+    if (!offset && detail) shown = list;
     const cur = currentTrack();
-    return `<div class="album-grid stagger">${list.map((t, i) => `
-      <div class="card album-card track-tile ${cur && cur.id === t.id ? 'playing' : ''}" data-i="${i}" style="--i:${Math.min(i, 30)}" tabindex="0">
+    return `<div class="album-grid">${list.map((t, j) => {
+      const i = offset + j;
+      return `
+      <div class="card album-card track-tile ${cur && cur.id === t.id ? 'playing' : ''}" data-i="${i}" tabindex="0">
         <div class="ac-art">${coverHtml(t, 'fill')}<span class="play-btn ac-play" title="Abspielen">${icon('play')}</span></div>
         <div class="ac-body"><b>${esc(t.title)}</b><span>${esc(t.artist)}${t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}</span></div>
         <button class="icon-btn tt-fav ${t.favorite ? 'on' : ''}" data-fav title="${t.favorite ? 'Aus Lieblingstiteln entfernen' : 'Zu Lieblingstiteln'}">${icon(t.favorite ? 'heart-fill' : 'heart', 'icon-sm')}</button>
         <button class="icon-btn tt-more" data-more title="Mehr">${icon('more', 'icon-sm')}</button>
-      </div>`).join('')}</div>`;
+      </div>`; }).join('')}</div>`;
   }
 
   // Einheitliche Ansichts-Steuerung je Reiter (Kacheln/Liste + Kachelgröße)
@@ -144,53 +151,24 @@ export async function render(view, params = []) {
   function setSub() {
     const sec = tracks.reduce((s, t) => s + (t.duration || 0), 0);
     view.querySelector('[data-sub]').textContent = tracks.length
-      ? `${tracks.length} Titel · ${albums().length} Alben · ${artists().length} Interpreten · ${fmtLen(sec)}`
+      ? `${tracks.length} Titel · ${new Set(tracks.map(albumKey)).size} Alben · ${new Set(tracks.map(t => t.artist || 'Unbekannter Interpret')).size} Interpreten · ${fmtLen(sec)}`
       : 'Deine Musiksammlung';
   }
 
   // ---------------------------------------------------------------- Visualisierung im Kopfbereich
   let heroVizStyle = local('music.viz', 'neon');
-  const heroViz = new Visualizer();
-  let hFreq = null, hWave = null, heroRaf = 0;
-  const heroLoop = (now) => {
-    heroRaf = requestAnimationFrame(heroLoop);
-    const canvas = top.querySelector('.music-hero .hero-viz');
-    if (!canvas || document.hidden) return;
-    const g = canvas.getContext('2d');
-    if (!currentTrack()) { if (canvas.width) g.clearRect(0, 0, canvas.width, canvas.height); return; }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(canvas.clientWidth * dpr), chh = Math.round(canvas.clientHeight * dpr);
-    if (canvas.width !== cw || canvas.height !== chh) { canvas.width = cw; canvas.height = chh; }
-    const an = getMusicAnalyser();
-    let data = null;
-    if (an && isMusicPlaying()) {
-      if (!hFreq || hFreq.length !== an.analyser.frequencyBinCount) { hFreq = new Uint8Array(an.analyser.frequencyBinCount); hWave = new Uint8Array(an.analyser.fftSize); }
-      an.analyser.getByteFrequencyData(hFreq);
-      an.analyser.getByteTimeDomainData(hWave);
-      data = { freq: hFreq, wave: hWave };
-    }
-    const cs = getComputedStyle(document.documentElement);
-    const colors = [cs.getPropertyValue('--music-1').trim() || '#6366f1', cs.getPropertyValue('--music-2').trim() || '#ec4899'];
-    const art = top.querySelector('.mh-art');
-    let opts = {};
-    if (art) {
-      const hr = canvas.getBoundingClientRect(), ar = art.getBoundingClientRect();
-      opts = { cx: (ar.left - hr.left + ar.width / 2) * dpr, cy: (ar.top - hr.top + ar.height / 2) * dpr, r: (ar.width / 2 + 4) * dpr };
-    }
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    heroViz.draw(heroVizStyle, g, canvas.width, canvas.height, data, colors, now / 1000, opts);
-  };
-  heroRaf = requestAnimationFrame(heroLoop);
+  let heroViz;
 
   // ---------------------------------------------------------------- Übersicht mit Reitern
   function renderTop() {
+    heroViz?.stop(); heroViz = null;
     if (detail) { top.innerHTML = ''; return; }
     const cur = currentTrack();
     top.innerHTML = `
       <section class="music-hero ${cur ? 'has-track' : ''}">
         <canvas class="hero-viz" aria-hidden="true"></canvas>
         ${cur ? `<div class="mh-viz-pick"><select data-mviz data-tip="Art der Klang-Visualisierung">${VIZ_STYLES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>` : ''}
-        <div class="mh-art">${cur ? coverHtml(cur, 'xl') : `<span class="cover-art xl" style="--fa:var(--music-1);--fb:var(--music-2)"><span class="ca-fb">${icon('music')}</span></span>`}
+        <div class="mh-art">${cur ? coverHtml(cur, 'xl') : `<span class="area-art" aria-hidden="true"></span>`}
           <div class="mh-eq ${isMusicPlaying() ? 'on' : ''}">${Array.from({ length: 5 }, (_, i) => `<span style="--i:${i}"></span>`).join('')}</div></div>
         <div class="mh-text">
           <div class="mh-kicker">${cur ? (isMusicPlaying() ? 'Jetzt läuft' : 'Pausiert') : 'Deine Sammlung'}</div>
@@ -220,7 +198,11 @@ export async function render(view, params = []) {
     top.querySelector('.toolbar').append(vcFor(tab).node);
     top.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     const mv = top.querySelector('[data-mviz]');
-    if (mv) { mv.value = heroVizStyle; mv.addEventListener('change', () => { heroVizStyle = mv.value; setLocal('music.viz', heroVizStyle); }); }
+    if (cur) heroViz = mountVisualizer(top.querySelector('.hero-viz'), {
+      kind: 'music', anchor: top.querySelector('.mh-art'), style: () => heroVizStyle,
+      source: () => isMusicPlaying() ? getMusicAnalyser()?.analyser : null
+    });
+    if (mv) { mv.value = heroVizStyle; mv.addEventListener('change', () => { heroVizStyle = mv.value; setLocal('music.viz', heroVizStyle); heroViz?.sync(); }); }
     const sel = top.querySelector('[data-sort]');
     sel.value = sort;
     sel.addEventListener('change', () => { sort = sel.value; setLocal('music.sort', sort); renderBody(); });
@@ -229,7 +211,18 @@ export async function render(view, params = []) {
     hydrateIcons(top);
   }
 
+  let stopTracks;
+  function renderCollection(list, className, card) {
+    const grid = document.createElement('div');
+    grid.className = className;
+    body.replaceChildren(grid);
+    stopTracks = renderBatches(list.length, (from, to) => {
+      grid.insertAdjacentHTML('beforeend', list.slice(from, to).map(card).join(''));
+      return grid.lastElementChild;
+    });
+  }
   function renderBody() {
+    stopTracks?.();
     syncVc();
     if (!tracks.length && !detail) { body.innerHTML = emptyLibrary(); hydrateIcons(body); return; }
     if (detail) return renderDetail();
@@ -237,34 +230,43 @@ export async function render(view, params = []) {
       let list = tracks.filter(matches).filter(matchesBpm);
       if (tab === 'favs') list = list.filter((t) => t.favorite);
       list.sort(SORTS[sort] || SORTS.artist);
-      body.innerHTML = list.length ? (vcFor(tab).state.view === 'grid' ? trackTiles(list) : trackRows(list))
-        : `<div class="empty-state"><div class="ei">${icon(tab === 'favs' ? 'heart' : 'search')}</div><h3>${tab === 'favs' ? 'Noch keine Lieblingstitel' : 'Nichts gefunden'}</h3>
+      if (list.length) {
+        const render = vcFor(tab).state.view === 'grid' ? trackTiles : trackRows;
+        stopTracks = renderBatches(list.length, (from, to) => {
+          const group = el(render(list.slice(from, to), { offset: from }));
+          if (from === 0) body.replaceChildren(group);
+          else body.firstElementChild.append(...group.children);
+          return body.firstElementChild.lastElementChild;
+        });
+        shown = list;
+      } else body.innerHTML = `<div class="empty-state"><div class="ei">${icon(tab === 'favs' ? 'heart' : 'search')}</div><h3>${tab === 'favs' ? 'Noch keine Lieblingstitel' : 'Nichts gefunden'}</h3>
           <p>${tab === 'favs' ? 'Tippe bei einem Titel auf das Herz, dann landet er hier.' : 'Versuche einen anderen Suchbegriff.'}</p></div>`;
     } else if (tab === 'albums') {
       const list = albums().filter((a) => !query || a.name.toLowerCase().includes(query.toLowerCase()) || a.artist.toLowerCase().includes(query.toLowerCase()));
-      body.innerHTML = `<div class="album-grid stagger">${list.map((a, i) => `
-        <div class="card album-card" data-album="${esc(a.key)}" style="--i:${i}">
+      renderCollection(list, 'album-grid', a => `
+        <div class="card album-card" data-album="${esc(a.key)}">
           <div class="ac-art">${coverHtml(a.tracks[0], 'fill')}<button class="play-btn ac-play" data-play-album="${esc(a.key)}" title="Album abspielen">${icon('play')}</button></div>
           <div class="ac-body"><b>${esc(a.name)}</b><span>${esc(a.artist)}${a.year ? ` · ${a.year}` : ''} · ${a.tracks.length} ${a.tracks.length === 1 ? 'Titel' : 'Titel'}</span></div>
-        </div>`).join('')}</div>`;
+        </div>`);
     } else if (tab === 'artists') {
       const list = artists().filter((a) => !query || a.name.toLowerCase().includes(query.toLowerCase()));
-      body.innerHTML = `<div class="artist-grid stagger">${list.map((a, i) => {
+      renderCollection(list, 'artist-grid', a => {
         const [fa, fb] = colorsFor(a.name);
         const al = new Set(a.tracks.map(albumKey)).size;
-        return `<div class="artist-card" data-artist="${esc(a.name)}" style="--i:${i}">
+        return `<div class="artist-card" data-artist="${esc(a.name)}">
           <div class="art-circle" style="--fa:${fa};--fb:${fb}"><span class="art-ini">${esc(initials(a.name))}</span><img src="/api/music/${a.tracks[0].id}/cover" alt="" loading="lazy" onload="this.classList.add('ok')" onerror="this.remove()"></div>
           <b>${esc(a.name)}</b><span>${a.tracks.length} Titel · ${al} ${al === 1 ? 'Album' : 'Alben'}</span></div>`;
-      }).join('')}</div>`;
+      });
     } else if (tab === 'playlists') {
-      body.innerHTML = `<div class="album-grid stagger">
-        <div class="card album-card new-pl" data-new-pl style="--i:0"><div class="ac-art"><span class="cover-art fill" style="--fa:#2a2550;--fb:#1b1838"><span class="ca-fb">${icon('plus')}</span></span></div>
+      const byId = new Map(tracks.map(track => [track.id, track]));
+      body.innerHTML = `<div class="album-grid">
+        <div class="card album-card new-pl" data-new-pl><div class="ac-art"><span class="cover-art fill" style="--fa:#2a2550;--fb:#1b1838"><span class="ca-fb">${icon('plus')}</span></span></div>
           <div class="ac-body"><b>Neue Playlist</b><span>Eigene Zusammenstellung</span></div></div>
         ${playlists.map((pl, i) => {
-          const ts = pl.tracks.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
+          const ts = pl.tracks.map(id => byId.get(id)).filter(Boolean);
           const sec = ts.reduce((s, t) => s + (t.duration || 0), 0);
           const mosaic = ts.slice(0, 4);
-          return `<div class="card album-card" data-pl="${pl.id}" style="--i:${i + 1}">
+          return `<div class="card album-card" data-pl="${pl.id}">
             <div class="ac-art">${mosaic.length >= 4 ? `<div class="pl-mosaic">${mosaic.map((t) => coverHtml(t, 'fill')).join('')}</div>` : mosaic.length ? coverHtml(mosaic[0], 'fill') : `<span class="cover-art fill" style="--fa:var(--music-1);--fb:var(--music-2)"><span class="ca-fb">${icon('list')}</span></span>`}
               ${ts.length ? `<button class="play-btn ac-play" data-play-pl="${pl.id}" title="Playlist abspielen">${icon('play')}</button>` : ''}</div>
             <div class="ac-body"><b>${esc(pl.name)}</b><span>${ts.length} Titel${sec ? ` · ${fmtLen(sec)}` : ''}</span></div></div>`;
@@ -332,7 +334,9 @@ export async function render(view, params = []) {
   renderAll();
 
   async function reload() {
+    if (disposed) return;
     [tracks, playlists] = await Promise.all([api('/api/music'), api('/api/playlists')]);
+    if (disposed) return;
     renderAll();
   }
 
@@ -556,9 +560,12 @@ export async function render(view, params = []) {
   });
 
   // Einlesen beobachten
-  let pollTimer = 0;
+  let pollTimer = 0, disposed = false;
   async function pollScan(force = false) {
+    if (disposed) return;
+    clearTimeout(pollTimer);
     const st = await api('/api/state');
+    if (disposed) return;
     const s = st.scan.music;
     const box = view.querySelector('[data-scan]');
     if (!box) return;
@@ -582,5 +589,5 @@ export async function render(view, params = []) {
   };
   window.addEventListener('music:change', onMusic);
   const stopDrop = enableDropUpload('music', 'Musik hier ablegen', async () => { await api('/api/music/scan', { method: 'POST' }); pollScan(true); });
-  return () => { clearTimeout(pollTimer); stopDrop(); window.removeEventListener('music:change', onMusic); cancelAnimationFrame(heroRaf); };
+  return () => { disposed = true; clearTimeout(pollTimer); stopTracks?.(); stopDrop(); window.removeEventListener('music:change', onMusic); heroViz?.stop(); heroViz = null; };
 }

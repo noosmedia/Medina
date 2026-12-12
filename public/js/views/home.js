@@ -1,5 +1,6 @@
 // Startseite: Begrüßung, Bereichskacheln, Weiterschauen, Lieblingssender, neue Fotos
-import { api, esc, icon, logoHtml, countUp, attachGlow, fmtTime, relTime } from '../ui.js';
+import { api, esc, icon, logoHtml, countUp, fmtTime, relTime } from '../ui.js';
+import { mountPanorama } from '../panorama.js';
 import { openPlayer } from '../player.js';
 import { playStation } from '../radio-player.js';
 import { openLightbox } from './photos.js';
@@ -15,58 +16,66 @@ function greeting() {
   return 'Guten Abend';
 }
 
-export async function render(view) {
-  const d = await api('/api/home');
+export async function render(view, _params, signal) {
+  const d = await api('/api/home', { signal });
+  if (signal?.aborted) return;
   const c = d.counts;
-  view.innerHTML = `<div class="page">
+  const resume = d.continueWatching[0];
+  const stations = d.favStations.length ? d.favStations : d.recentStations;
+  view.innerHTML = `<div class="page home">
     <section class="hero">
-      <div class="hero-greet">${greeting()}</div>
-      <h1>Willkommen in <span>Medina</span></h1>
-      <p>Deine Medienzentrale – Fernsehen, Radio, Musik, Filme und Fotos an einem Ort. Wähle einen Bereich oder mach da weiter, wo du aufgehört hast.</p>
-      <div class="hero-stats">
-        <div class="stat"><b data-count="${c.channels}">0</b><span>TV-Sender</span></div>
-        <div class="stat"><b data-count="${c.stations}">0</b><span>Lieblingsradios</span></div>
-        <div class="stat"><b data-count="${c.tracks || 0}">0</b><span>Musiktitel</span></div>
-        <div class="stat"><b data-count="${c.videos}">0</b><span>Filme &amp; Videos</span></div>
-        <div class="stat"><b data-count="${c.photos}">0</b><span>Fotos</span></div>
+      <div class="welcome">
+        <div class="hero-greet"><i aria-hidden="true"></i>Deine Medienzentrale</div>
+        <h1><span>${greeting()}</span></h1>
+        ${resume ? `<p>${esc(resume.title)} · ${fmtTime(resume.position)}</p>` : ''}
+        <div class="hero-links">
+          ${resume ? `<button data-resume>${icon('play')} Weiterschauen</button>`
+            : `<a href="#/tv">${icon('tv')} Live-TV</a>`}
+          ${stations.length ? `<button data-st="0" title="Radio abspielen"><i data-icon="radio"></i><span>${esc(stations[0].name)}</span></button>`
+            : `<a href="#/radio">${icon('radio')} Radio entdecken</a>`}
+        </div>
+      </div>
+      <div class="panoramas" role="group" aria-label="Startbild"></div>
+    </section>
+
+    <section class="section library">
+      <div class="section-head"><h2>Meine Mediathek</h2></div>
+      <div class="tiles">
+        ${tile('tv', 'Fernsehen', c.channels, 'Sender')}
+        ${tile('radio', 'Radio', c.stations, 'Sender')}
+        ${tile('music', 'Musik', c.tracks || 0, 'Titel')}
+        ${tile('videos', 'Filme & Videos', c.videos, 'Titel')}
+        ${tile('photos', 'Fotos', c.photos, c.photos === 1 ? 'Bild' : 'Bilder')}
       </div>
     </section>
 
-    <div class="tiles stagger">
-      ${tile('#/tv', 'tv', 'Fernsehen', 'Live-TV & Sender verwalten', c.channels + ' Sender', 'var(--tv-1)', 'var(--tv-2)', 0)}
-      ${tile('#/radio', 'radio', 'Radio', 'Sender aus aller Welt', c.stations + ' Favoriten', 'var(--radio-1)', 'var(--radio-2)', 1)}
-      ${tile('#/music', 'music', 'Musik', 'Alben, Playlists & mehr', (c.tracks || 0) + ' Titel', 'var(--music-1)', 'var(--music-2)', 2)}
-      ${tile('#/videos', 'film', 'Filme & Videos', 'Deine Sammlung', c.videos + ' Titel', 'var(--video-1)', 'var(--video-2)', 3)}
-      ${tile('#/photos', 'image', 'Fotos', 'Erinnerungen & Alben', c.photos + ' Bilder', 'var(--photo-1)', 'var(--photo-2)', 4)}
-    </div>
-
     ${d.continueWatching.length ? `<section class="section" style="--c1:var(--video-1);--c2:var(--video-2)">
       <div class="section-head"><h2><span class="bar"></span>Weiterschauen</h2><a href="#/videos">Alle Videos ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="row stagger" data-row="continue"></div></section>` : ''}
+      <div class="row" data-row="continue"></div></section>` : ''}
 
     ${d.favChannels.length ? `<section class="section" style="--c1:var(--tv-1);--c2:var(--tv-2)">
       <div class="section-head"><h2><span class="bar"></span>Lieblingssender</h2><a href="#/tv">Alle Sender ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="row stagger">${d.favChannels.map((ch, i) => `<div class="card mini" data-ch="${i}" style="--i:${i}">
-        <div class="logo">${logoHtml(ch.name, ch.logo)}</div><div class="name">${esc(ch.name)}</div><span class="live-badge">LIVE</span></div>`).join('')}</div></section>` : ''}
+      <div class="row">${d.favChannels.map((ch, i) => `<button class="card mini" data-ch="${i}">
+        <div class="logo">${logoHtml(ch.name, ch.logo)}</div><div class="name">${esc(ch.name)}</div><span class="live-badge">LIVE</span></button>`).join('')}</div></section>` : ''}
 
     ${(d.favStations.length || d.recentStations.length) ? `<section class="section" style="--c1:var(--radio-1);--c2:var(--radio-2)">
       <div class="section-head"><h2><span class="bar"></span>${d.favStations.length ? 'Deine Radiosender' : 'Zuletzt gehört'}</h2><a href="#/radio">Zum Radio ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="row stagger">${(d.favStations.length ? d.favStations : d.recentStations).map((s, i) => `<div class="card mini" data-st="${i}" style="--i:${i}">
-        <div class="logo">${logoHtml(s.name, s.favicon)}</div><div class="name">${esc(s.name)}</div><span class="muted" style="font-size:12px">${esc((s.tags || [])[0] || s.country || 'Radio')}</span></div>`).join('')}</div></section>` : ''}
+      <div class="row">${stations.map((s, i) => `<button class="card mini" data-st="${i}">
+        <div class="logo">${logoHtml(s.name, s.favicon)}</div><div class="name">${esc(s.name)}</div><span class="muted" style="font-size:12px">${esc((s.tags || [])[0] || s.country || 'Radio')}</span></button>`).join('')}</div></section>` : ''}
 
     ${(d.recentTracks?.length || d.newTracks?.length) ? `<section class="section" style="--c1:var(--music-1);--c2:var(--music-2)">
       <div class="section-head"><h2><span class="bar"></span>${d.recentTracks.length ? 'Zuletzt gehörte Musik' : 'Neu in deiner Musik'}</h2><a href="#/music">Zur Musik ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="row stagger">${(d.recentTracks.length ? d.recentTracks : d.newTracks).map((t, i) => `<div class="card mini music-mini" data-tr="${i}" style="--i:${i}">
-        ${coverHtml(t, 'fill')}<div class="name">${esc(t.title)}</div><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%">${esc(t.artist)}</span></div>`).join('')}</div></section>` : ''}
+      <div class="row">${(d.recentTracks.length ? d.recentTracks : d.newTracks).map((t, i) => `<button class="card mini music-mini" data-tr="${i}">
+        ${coverHtml(t, 'fill')}<div class="name">${esc(t.title)}</div><span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%">${esc(t.artist)}</span></button>`).join('')}</div></section>` : ''}
 
     ${d.recentPhotos.length ? `<section class="section" style="--c1:var(--photo-1);--c2:var(--photo-2)">
       <div class="section-head"><h2><span class="bar"></span>Neueste Fotos</h2><a href="#/photos">Alle Fotos ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="mosaic stagger">${d.recentPhotos.slice(0, 10).map((p, i) => `<div class="photo" data-ph="${i}" style="--i:${i}">
-        <img src="/api/photos/${p.id}/thumb" alt="" loading="lazy" onload="this.classList.add('loaded')" style="transform:rotate(${p.rotation || 0}deg)"></div>`).join('')}</div></section>` : ''}
+      <div class="mosaic">${d.recentPhotos.slice(0, 10).map((p, i) => `<button class="photo" aria-label="Foto ${i + 1} öffnen" data-ph="${i}">
+        <img src="/api/photos/${p.id}/thumb" alt="" loading="lazy" onload="this.classList.add('loaded')" style="transform:rotate(${p.rotation || 0}deg)"></button>`).join('')}</div></section>` : ''}
 
     ${d.newVideos.length ? `<section class="section" style="--c1:var(--video-1);--c2:var(--video-2)">
       <div class="section-head"><h2><span class="bar"></span>Neu in deiner Sammlung</h2><a href="#/videos">Alle Videos ${icon('chevron-right', 'icon-sm')}</a></div>
-      <div class="row stagger" data-row="new"></div></section>` : ''}
+      <div class="row" data-row="new"></div></section>` : ''}
 
     ${d.history.length ? `<section class="section">
       <div class="section-head"><h2><span class="bar"></span>Verlauf</h2></div>
@@ -74,14 +83,16 @@ export async function render(view) {
         <span style="display:flex;gap:12px;align-items:center">${icon({ tv: 'tv', radio: 'radio', video: 'film', music: 'music' }[h.type] || 'clock')}<span>${esc(h.title)}</span></span>
         <span class="muted">${relTime(h.at)}</span></div>`).join('')}</div></section>` : ''}
 
-    ${!c.videos && !c.photos && !c.tracks && !d.favStations.length ? `<section class="section"><div class="empty-state">
-      <div class="ei">${icon('sparkles')}</div><h3>Los geht’s!</h3>
-      <p>Schalte direkt ins Fernsehen, entdecke Radiosender oder lege in den Einstellungen fest, wo deine Filme und Fotos liegen.</p>
-      <a class="btn primary" href="#/settings">${icon('folder')} Ordner einrichten</a></div></section>` : ''}
+    ${!c.videos && !c.photos && !c.tracks ? `<section class="setup-strip" data-pc-only>
+      ${icon('folder')}<div><h3>Eigene Medien hinzufügen</h3>
+      <p>Wähle die Ordner für deine Filme, Musik und Fotos aus.</p></div>
+      <a class="btn" href="#/settings">Ordner einrichten ${icon('chevron-right', 'icon-sm')}</a></section>` : ''}
   </div>`;
 
-  view.querySelectorAll('[data-count]').forEach((n) => countUp(n, +n.dataset.count));
-  attachGlow(view);
+  mountPanorama(view);
+  if (!document.documentElement.classList.contains('no-anim') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    countUp(view);
+  }
 
   const fillRow = (name, list) => {
     const row = view.querySelector(`[data-row="${name}"]`);
@@ -94,25 +105,58 @@ export async function render(view) {
   };
   fillRow('continue', d.continueWatching);
   fillRow('new', d.newVideos);
+  const rows = enableRowNavigation(view);
 
   view.addEventListener('click', (e) => {
+    if (e.target.closest('[data-resume]')) return openPlayer({ kind: 'video', videos: d.continueWatching, index: 0 });
     const ch = e.target.closest('[data-ch]');
     if (ch) return openPlayer({ kind: 'tv', channels: d.favChannels, index: +ch.dataset.ch });
     const st = e.target.closest('[data-st]');
-    if (st) return playStation((d.favStations.length ? d.favStations : d.recentStations)[+st.dataset.st]);
+    if (st) return playStation(stations[+st.dataset.st]);
     const tr = e.target.closest('[data-tr]');
     if (tr) { const list = d.recentTracks.length ? d.recentTracks : d.newTracks; return playTracks(list, +tr.dataset.tr, { shuffle: false }); }
     const ph = e.target.closest('[data-ph]');
     if (ph) return openLightbox(d.recentPhotos, +ph.dataset.ph);
   });
+  return () => rows.disconnect();
 }
 
-function tile(href, ic, title, sub, count, c1, c2, i) {
-  return `<a class="tile" href="${href}" style="--c1:${c1};--c2:${c2};--i:${i}">
-    <span class="tile-count">${esc(count)}</span>
-    <span class="tile-icon">${icon(ic)}</span>
-    <div><h3>${esc(title)}</h3><p>${esc(sub)}</p></div>
-    <span class="tile-deco">${icon(ic)}</span>
+// Nur überbreite Reihen bekommen Blättertasten. Auf Größenwechsel und Zoom reagieren.
+function enableRowNavigation(view) {
+  function update(row) {
+    const controls = row.previousElementSibling.querySelector('.row-buttons');
+    const end = row.scrollWidth - row.clientWidth;
+    controls.hidden = end <= 1;
+    controls.firstElementChild.disabled = row.scrollLeft <= 1;
+    controls.lastElementChild.disabled = row.scrollLeft >= end - 1;
+  }
+  const observer = new ResizeObserver((entries) => entries.forEach(({ target }) => update(target)));
+  for (const row of view.querySelectorAll('.row')) {
+    const head = row.previousElementSibling;
+    const label = head.querySelector('h2').textContent;
+    const controls = document.createElement('div');
+    controls.className = 'row-buttons';
+    controls.hidden = true;
+    for (const dir of [-1, 1]) {
+      const button = document.createElement('button');
+      button.className = 'icon-btn';
+      button.title = label + (dir < 0 ? ' zurück' : ' weiter');
+      button.innerHTML = icon(dir < 0 ? 'chevron-left' : 'chevron-right', 'icon-sm');
+      button.onclick = () => row.scrollBy({ left: dir * row.clientWidth * .85 });
+      controls.append(button);
+    }
+    head.append(controls);
+    row.addEventListener('scroll', () => update(row), { passive: true });
+    observer.observe(row);
+  }
+  return observer;
+}
+
+function tile(route, title, count, unit) {
+  return `<a class="tile" href="#/${route}" data-area="${route}">
+    <span class="tile-art" aria-hidden="true"></span>
+    <div><h3>${title}</h3><p><span data-count="${count}">${count.toLocaleString('de-DE')}</span> ${unit}</p></div>
+    ${icon('chevron-right', 'icon-sm')}
   </a>`;
 }
 

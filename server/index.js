@@ -55,6 +55,7 @@ function defaultDb() {
     settings: {
       theme: 'aurora',
       mode: 'dark',
+      zoom: 0.9, // tatsächlicher Zoomfaktor für 100 % Ansichtsgröße am PC
       animations: true,
       videoFolders: [pick(path.join(HOME, 'Videos'), path.join(HOME, 'Filme'))].filter((p) => fs.existsSync(p)),
       photoFolders: [pick(path.join(HOME, 'Bilder'), path.join(HOME, 'Pictures'))].filter((p) => fs.existsSync(p)),
@@ -804,6 +805,8 @@ route('PUT', '/api/settings', async (req, res) => {
   if (!isLocal(req)) { delete b.videoFolders; delete b.photoFolders; delete b.musicFolders; } // Ordner nur am PC
   const before = { v: JSON.stringify(db.settings.videoFolders), p: JSON.stringify(db.settings.photoFolders), m: JSON.stringify(db.settings.musicFolders) };
   for (const k of ['theme', 'mode', 'animations', 'radioCountry', 'volume']) if (b[k] !== undefined) db.settings[k] = b[k];
+  // Ansichtsgröße (wie Sendma) – nur am PC, der Fernseher behält seine Ansicht
+  if (isLocal(req) && typeof b.zoom === 'number' && b.zoom >= 0.5 && b.zoom <= 2) db.settings.zoom = b.zoom;
   // Party-Effekte einzeln an/aus
   if (b.party && typeof b.party === 'object') {
     const keys = ['ball', 'laser', 'beams', 'strobe', 'floor', 'fog', 'dj'];
@@ -1418,7 +1421,7 @@ input:focus{border-color:#22d3ee;box-shadow:0 0 0 6px rgba(34,211,238,.25)}
 button{margin-top:22px;width:100%;font-size:22px;font-weight:600;padding:16px;border:0;border-radius:18px;color:#fff;background:linear-gradient(100deg,#8b5cf6,#22d3ee);cursor:pointer}
 button:focus{outline:4px solid #fff;outline-offset:4px}.err{color:#fb7185;margin-top:16px;font-size:17px;min-height:22px}
 </style></head><body><form class="box" method="post" action="/tv-login${next ? '?next=' + encodeURIComponent(next) : ''}">
-<img src="/icon.svg?v=2" alt=""><h1>Medina auf dem Fernseher</h1><p>Gib die PIN ein, die am PC unter Einstellungen → Fernseher steht.</p>
+<img src="/icon.svg?v=3" alt=""><h1>Medina auf dem Fernseher</h1><p>Gib die PIN ein, die am PC unter Einstellungen → Fernseher steht.</p>
 <input name="pin" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" autofocus aria-label="PIN">
 <button type="submit">Verbinden</button><div class="err">${msg}</div></form></body></html>`;
 }
@@ -1585,7 +1588,7 @@ video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;backgroun
 #msg button{font-size:22px;font-weight:600;padding:14px 34px;border:0;border-radius:16px;color:#fff;background:linear-gradient(100deg,#8b5cf6,#22d3ee)}
 #msg button:focus{outline:4px solid #fff;outline-offset:4px}.hide{display:none!important}</style></head><body>
 <video id="v" playsinline></video>
-<div id="msg"><div><img src="/icon.svg?v=2" alt=""><h1 id="t">Warte auf Medina …</h1><p id="s">Am PC in Medina oben rechts auf „Auf Fernseher übertragen“ klicken.</p><p style="font-size:15px;opacity:.6;margin-top:-10px">Tipp: Während das Bild läuft, schaltet OK zwischen Vollbild und normaler Ansicht um.</p><button id="b" class="hide">Abspielen</button></div></div>
+<div id="msg"><div><img src="/icon.svg?v=3" alt=""><h1 id="t">Warte auf Medina …</h1><p id="s">Am PC in Medina oben rechts auf „Auf Fernseher übertragen“ klicken.</p><p style="font-size:15px;opacity:.6;margin-top:-10px">Tipp: Während das Bild läuft, schaltet OK zwischen Vollbild und normaler Ansicht um.</p><button id="b" class="hide">Abspielen</button></div></div>
 <script src="/vendor/hls.min.js"></script><script>
 var v=document.getElementById('v'),msg=document.getElementById('msg'),b=document.getElementById('b'),hls=null,src='/stream/live.m3u8';
 function show(t,s,btn){document.getElementById('t').textContent=t;document.getElementById('s').textContent=s;b.classList.toggle('hide',!btn);msg.classList.remove('hide');if(btn)b.focus();}

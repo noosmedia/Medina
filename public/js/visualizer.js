@@ -385,3 +385,87 @@ function rr(g, x, y, w, h, r) {
   if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
   g.fill();
 }
+
+// Kopfbereich und Wiedergabeleiste nutzen denselben Audioknoten. Die Messdaten
+// werden pro Bild nur einmal abgeholt, die Darstellungsstile bleiben unabhängig.
+const samples = new WeakMap();
+function spectrum(node, now) {
+  if (!node) return null;
+  let data = samples.get(node);
+  if (!data || data.wave.length !== node.fftSize) {
+    data = { freq: new Uint8Array(node.frequencyBinCount), wave: new Uint8Array(node.fftSize) };
+    samples.set(node, data);
+  }
+  if (data.time !== now) {
+    node.getByteFrequencyData(data.freq);
+    node.getByteTimeDomainData(data.wave);
+    data.time = now;
+  }
+  return data;
+}
+
+const visible = new Set();
+let frameId = 0;
+function paintVisualizers(now) {
+  frameId = 0;
+  if (!document.hidden && document.getElementById('lightbox').hidden && document.getElementById('player').hidden) {
+    for (const draw of visible) draw(now);
+  }
+  if (visible.size) frameId = requestAnimationFrame(paintVisualizers);
+}
+
+export function mountVisualizer(canvas, { kind, anchor, style, source, inset = 4 }) {
+  const g = canvas.getContext('2d');
+  const viz = new Visualizer();
+  let dirty = true, onscreen = false, dpr, colors, opts;
+  const invalidate = () => { dirty = true; };
+  function measure() {
+    dpr = Math.min(2, devicePixelRatio || 1);
+    const cs = getComputedStyle(document.documentElement);
+    colors = [1, 2].map(i => cs.getPropertyValue(`--${kind}-${i}`).trim());
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    opts = {};
+    if (anchor) {
+      const a = anchor.getBoundingClientRect();
+      // Die gedrehte Schallplatte hat ein veränderliches Außenrechteck, aber einen festen Radius.
+      opts = { cx: (a.left - rect.left + a.width / 2) * dpr, cy: (a.top - rect.top + a.height / 2) * dpr,
+        r: (anchor.offsetWidth / 2 + inset) * dpr };
+    }
+    dirty = false;
+  }
+  function draw(now) {
+    if (dirty || dpr !== Math.min(2, devicePixelRatio || 1)) measure();
+    if (canvas.width && canvas.height) {
+      viz.draw(style(), g, canvas.width, canvas.height, spectrum(source(), now), colors, now / 1000, opts);
+    }
+  }
+  function sync() {
+    if (onscreen && style() !== 'off') {
+      visible.add(draw);
+      if (!frameId) frameId = requestAnimationFrame(paintVisualizers);
+    } else {
+      visible.delete(draw);
+      if (style() === 'off') g.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+  const intersection = new IntersectionObserver(([entry]) => { onscreen = entry.isIntersecting; sync(); });
+  const sizes = new ResizeObserver(invalidate);
+  sizes.observe(canvas);
+  if (anchor) sizes.observe(anchor);
+  intersection.observe(canvas);
+  addEventListener('mode:change', invalidate);
+  addEventListener('resize', invalidate);
+  return {
+    sync,
+    stop() {
+      visible.delete(draw);
+      sizes.disconnect();
+      intersection.disconnect();
+      removeEventListener('mode:change', invalidate);
+      removeEventListener('resize', invalidate);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+}

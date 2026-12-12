@@ -1,27 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Medina</title>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1b1446"/>
-      <stop offset="1" stop-color="#0a0f24"/>
+    <linearGradient id="warm" gradientUnits="userSpaceOnUse" x1="13" y1="31" x2="105" y2="56">
+      <stop stop-color="#ff327c"/><stop offset=".48" stop-color="#ff665a"/><stop offset=".91" stop-color="#ffc440"/>
     </linearGradient>
-    <radialGradient id="glow" cx=".5" cy=".5" r=".5">
-      <stop offset="0" stop-color="#a78bfa" stop-opacity=".42"/>
-      <stop offset=".6" stop-color="#22d3ee" stop-opacity=".12"/>
-      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="play" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#c7d2fe"/>
+    <linearGradient id="cool" gradientUnits="userSpaceOnUse" x1="103" y1="42" x2="32" y2="113">
+      <stop stop-color="#37f4bc"/><stop offset=".42" stop-color="#14caea"/><stop offset=".83" stop-color="#3976ff"/><stop offset="1" stop-color="#7244ed"/>
     </linearGradient>
-    <linearGradient id="g-tv" gradientUnits="userSpaceOnUse" x1="42.19" y1="31.67" x2="85.81" y2="31.67"><stop offset="0" stop-color="#ff5e62"/><stop offset="1" stop-color="#ffa36c"/></linearGradient><linearGradient id="g-radio" gradientUnits="userSpaceOnUse" x1="96.33" y1="42.19" x2="96.33" y2="85.81"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient><linearGradient id="g-music" gradientUnits="userSpaceOnUse" x1="85.81" y1="96.33" x2="42.19" y2="96.33"><stop offset="0" stop-color="#ec4899"/><stop offset="1" stop-color="#6366f1"/></linearGradient><linearGradient id="g-photo" gradientUnits="userSpaceOnUse" x1="31.67" y1="85.81" x2="31.67" y2="42.19"><stop offset="0" stop-color="#c4f25a"/><stop offset="1" stop-color="#12d6a0"/></linearGradient>
-    <filter id="neon" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2"/></filter>
-    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.4"/></filter>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="13" y1="18" x2="47" y2="107">
+      <stop stop-color="#b222a9"/><stop offset=".32" stop-color="#fa45cb"/><stop offset=".68" stop-color="#9d54ff"/><stop offset="1" stop-color="#5030c0"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="0.6" y2="1">
+      <stop stop-color="#79fff4"/><stop offset="1" stop-color="#4781ff"/>
+    </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
-  <circle cx="64" cy="64" r="50" fill="url(#glow)"/>
-  <g fill="none" stroke-width="16" stroke-linecap="round" opacity=".75" filter="url(#neon)"><path d="M42.19 31.67 A39 39 0 0 1 85.81 31.67" stroke="url(#g-tv)"/><path d="M96.33 42.19 A39 39 0 0 1 96.33 85.81" stroke="url(#g-radio)"/><path d="M85.81 96.33 A39 39 0 0 1 42.19 96.33" stroke="url(#g-music)"/><path d="M31.67 85.81 A39 39 0 0 1 31.67 42.19" stroke="url(#g-photo)"/></g>
-  <g fill="none" stroke-width="12" stroke-linecap="round"><path d="M42.19 31.67 A39 39 0 0 1 85.81 31.67" stroke="url(#g-tv)"/><path d="M96.33 42.19 A39 39 0 0 1 96.33 85.81" stroke="url(#g-radio)"/><path d="M85.81 96.33 A39 39 0 0 1 42.19 96.33" stroke="url(#g-music)"/><path d="M31.67 85.81 A39 39 0 0 1 31.67 42.19" stroke="url(#g-photo)"/></g>
-  <path d="M55 47.5 L82 64 L55 80.5 Z" fill="#a5b4fc" stroke="#a5b4fc" stroke-width="7" stroke-linejoin="round" opacity=".55" filter="url(#soft)"/>
-  <path d="M55 47.5 L82 64 L55 80.5 Z" fill="url(#play)" stroke="url(#play)" stroke-width="7" stroke-linejoin="round"/>
-  <path d="M98 14 l3.2 7 l7 3.2 l-7 3.2 l-3.2 7 l-3.2 -7 l-7 -3.2 l7 -3.2 z" fill="#f0abfc"/>
+  <path fill="url(#violet)" d="M12 33Q12 12 33 8L53 27Q33 20 33 42V87Q33 111 57 99L49 117Q12 129 12 95Z"/>
+  <path fill="url(#warm)" d="M12 46V33C12 10 34 0 54 11L107 41Q121 49 121 63L95 66Q96 59 87 54L51 34C32 23 19 29 12 46Z"/>
+  <path fill="url(#cool)" d="M80 26L107 41C126 52 126 76 107 87L53 117C34 128 12 117 12 95V82C20 101 34 103 51 94L87 74C106 63 105 41 80 26Z"/>
+  <path fill="#fff" opacity=".32" d="M13 31C14 9 35 1 54 11L88 30L53 13C35 4 18 11 13 31Z"/>
+  <path fill="url(#core)" d="M47 50Q47 44 53 47L77 61Q82 64 77 67L53 81Q47 84 47 78Z"/>
 </svg>

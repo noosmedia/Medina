@@ -77,7 +77,7 @@ export function icon(name, cls = '') {
   return `<i data-icon="${name}" class="${cls}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[name] || ''}</svg></i>`;
 }
 export function hydrateIcons(root = document) {
-  root.querySelectorAll('i[data-icon]:not(:has(svg))').forEach((el) => {
+  root.querySelectorAll('i[data-icon]:empty').forEach((el) => {
     el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[el.dataset.icon] || ''}</svg>`;
   });
 }
@@ -90,14 +90,17 @@ export function setIcon(el, name) {
 
 // ---------------------------------------------------------------- Server
 export async function api(path, opts = {}) {
-  const o = { method: opts.method || 'GET', headers: {} };
+  const o = { method: opts.method || 'GET', headers: {}, signal: opts.signal };
   if (opts.body !== undefined) { o.body = JSON.stringify(opts.body); o.headers['Content-Type'] = 'application/json'; }
   let r;
-  try { r = await fetch(path, o); } catch {
+  try { r = await fetch(path, o); } catch (error) {
+    if (opts.signal?.aborted) throw error;
     throw new Error('Keine Verbindung zum Medina-Server. Bitte Medina neu starten.');
   }
   let data = null;
-  try { data = await r.json(); } catch { /* keine JSON-Antwort */ }
+  try { data = await r.json(); } catch (error) {
+    if (opts.signal?.aborted) throw error;
+  }
   if (!r.ok) throw new Error((data && data.error) || `Fehler ${r.status}`);
   return data;
 }
@@ -271,34 +274,27 @@ export function menuAt(btn, items) {
   return m;
 }
 
-// Zahl hochzählen lassen
-export function countUp(node, to, ms = 1200) {
-  const start = performance.now();
-  const step = (now) => {
+// Alle fünf Zähler teilen sich eine Animation. Nur geänderte Werte schreiben.
+const numberFormat = new Intl.NumberFormat('de-DE');
+export function countUp(root, ms = 640) {
+  const counters = [...root.querySelectorAll('[data-count]')].map(node => ({
+    node, to: Number(node.dataset.count), value: -1
+  }));
+  let start;
+  function step(now) {
+    if (!root.isConnected) return;
+    start ??= now;
     const p = Math.min(1, (now - start) / ms);
-    const e = 1 - Math.pow(1 - p, 3);
-    node.textContent = Math.round(to * e).toLocaleString('de-DE');
+    const ease = 1 - (1 - p) ** 3;
+    for (const item of counters) {
+      const value = Math.round(item.to * ease);
+      if (value === item.value) continue;
+      item.value = value;
+      item.node.textContent = numberFormat.format(value);
+    }
     if (p < 1) requestAnimationFrame(step);
-  };
+  }
   requestAnimationFrame(step);
-}
-
-// Lichteffekt, der dem Mauszeiger folgt
-export function attachGlow(root) {
-  root.addEventListener('pointermove', (e) => {
-    const t = e.target.closest('.tile');
-    if (!t) return;
-    const r = t.getBoundingClientRect();
-    t.style.setProperty('--mx', `${e.clientX - r.left}px`);
-    t.style.setProperty('--my', `${e.clientY - r.top}px`);
-    const rx = ((e.clientY - r.top) / r.height - 0.5) * -6;
-    const ry = ((e.clientX - r.left) / r.width - 0.5) * 6;
-    t.style.transform = `perspective(900px) rotateX(${rx}deg) rotateY(${ry}deg) translateY(-6px)`;
-  });
-  root.addEventListener('pointerout', (e) => {
-    const t = e.target.closest('.tile');
-    if (t && !t.contains(e.relatedTarget)) t.style.transform = '';
-  });
 }
 
 export function rangeFill(input) {
@@ -341,4 +337,22 @@ export function pickFolder(start) {
     m.root.querySelector('[data-ok]').addEventListener('click', () => { done = true; m.close(); resolve(cur); });
     load(start);
   });
+}
+
+// Große Sammlungen bleiben als vollständige Datenliste verfügbar. Nur die
+// DOM-Knoten entstehen in Abschnitten, jeweils kurz vor dem sichtbaren Ende.
+export function renderBatches(total, append, size = 36) {
+  let index = 0, stopped = false;
+  const observer = new IntersectionObserver(entries => {
+    if (!stopped && entries.some(e => e.isIntersecting)) next();
+  }, { root: document.getElementById('view'), rootMargin: '720px 0px' });
+  function next() {
+    observer.disconnect();
+    const end = Math.min(total, index + size);
+    const last = append(index, end);
+    index = end;
+    if (index < total && last) observer.observe(last);
+  }
+  next();
+  return () => { stopped = true; observer.disconnect(); };
 }

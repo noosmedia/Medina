@@ -78,6 +78,32 @@ def on_screen(x, y, w, h):
     return False
 
 
+# Dieselbe Basis wie in controls.js, auch vor dem ersten Seitenaufbau.
+BASE_ZOOM = 0.9
+# Mindestgröße bei WebKit-Faktor 1, skaliert mit dem tatsächlichen Zoom.
+MIN_W, MIN_H = 900, 620
+
+
+def min_size(zoom):
+    """Mindestgröße passend zur Ansichtsgröße, nie größer als der kleinste Bildschirm (Arbeitsfläche)."""
+    w, h = round(MIN_W * zoom), round(MIN_H * zoom)
+    display = Gdk.Display.get_default()
+    for i in range(display.get_n_monitors()):
+        a = display.get_monitor(i).get_workarea()
+        w, h = min(w, a.width - 40), min(h, a.height - 40)
+    return max(w, 640), max(h, 440)
+
+
+def saved_zoom():
+    """Gespeicherte Ansichtsgröße vom Server (Einstellungen → Darstellung)."""
+    try:
+        with urllib.request.urlopen(URL + "api/state", timeout=2) as r:
+            z = float(json.load(r).get("settings", {}).get("zoom", BASE_ZOOM))
+            return z if 0.5 <= z <= 2 else BASE_ZOOM
+    except Exception:
+        return BASE_ZOOM
+
+
 def main():
     GLib.set_prgname("medina")
     GLib.set_application_name("Medina")
@@ -122,7 +148,23 @@ def main():
         # (wird über on_policy im normalen Browser geöffnet, nicht in Medina)
         ws.set_javascript_can_open_windows_automatically(True)
         ws.set_enable_back_forward_navigation_gestures(False)
-        view = WebKit2.WebView.new_with_settings(ws)
+        # Ansichtsgröße: die Oberfläche meldet den Zoom-Wert, das Fenster stellt ihn ein (wie Strg+/- in Chrome, wie Sendma)
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("medina")
+
+        def on_msg(_m, js_result):
+            try:
+                data = json.loads(js_result.get_js_value().to_string())
+                z = float(data.get("zoom", BASE_ZOOM))
+                if 0.5 <= z <= 2:
+                    view.set_zoom_level(z)
+                    win.set_size_request(*min_size(z))
+            except Exception:
+                pass
+
+        ucm.connect("script-message-received::medina", on_msg)
+        view = WebKit2.WebView.new_with_user_content_manager(ucm)
+        view.set_settings(ws)
         view.set_background_color(Gdk.RGBA(0.03, 0.02, 0.1, 1))
 
         def open_external(uri):
@@ -182,6 +224,9 @@ def main():
         win.connect("delete-event", on_delete)
 
         if ensure_server():
+            z0 = saved_zoom()  # gleich beim Start in der gespeicherten Größe, ohne Springen
+            view.set_zoom_level(z0)
+            win.set_size_request(*min_size(z0))
             view.load_uri(URL)
         else:
             view.load_html(
