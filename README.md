@@ -12,11 +12,12 @@ Fertige Pakete gibt es unter **Releases**:
 |---|---|---|
 | Windows | `Medina-…-win-x64.exe` (Setup, Doppelklick) | Electron, Node und ffmpeg sind dabei |
 | Ubuntu / Debian / Mint | `medina_…_amd64.deb` (`sudo apt install ./medina_…_amd64.deb`) | GTK + WebKit, Node ist dabei, ffmpeg kommt aus dem System |
+| macOS | `Medina-…-mac-arm64.dmg` (Apple-Chip) / `…-mac-x64.dmg` (Intel), in „Programme“ ziehen | Electron, Node und ffmpeg sind dabei; nicht signiert → erster Start per Rechtsklick → „Öffnen“ |
 | andere Linux-Systeme | `Medina-…-linux-x86_64.AppImage` (`chmod +x`, starten) | Electron, Node und ffmpeg sind dabei |
 
 Gebaut werden die Pakete von GitHub (`.github/workflows/release.yml`), sobald ein Versions-Tag hochgeladen wird:
 `git tag v1.0.1 && git push origin v1.0.1`. Die Versionsnummer kommt aus `package.json`.
-Bauanleitungen: `packaging/electron/` (Windows, AppImage) und `packaging/deb/build-deb.sh`.
+Bauanleitungen: `packaging/electron/` (Windows, macOS, AppImage) und `packaging/deb/build-deb.sh`.
 
 ## Starten aus dem Quellcode
 

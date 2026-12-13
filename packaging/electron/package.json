@@ -10,7 +10,9 @@
   "scripts": {
     "start": "electron . --dev",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
-    "dist:appimage": "electron-builder --linux AppImage --x64 --publish never"
+    "dist:appimage": "electron-builder --linux AppImage --x64 --publish never",
+    "dist:mac-arm64": "electron-builder --mac dmg --arm64 --publish never",
+    "dist:mac-x64": "electron-builder --mac dmg --x64 --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -70,6 +72,19 @@
       "synopsis": "Medienzentrale für Fernsehen, Radio, Musik, Filme und Fotos",
       "executableName": "medina",
       "syncDesktopName": true
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.png",
+      "category": "public.app-category.entertainment",
+      "identity": null,
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "Medina legt gelöschte Dateien über den Finder in den Papierkorb.",
+        "NSScreenCaptureUsageDescription": "Medina überträgt das Bild auf den Fernseher."
+      }
+    },
+    "dmg": {
+      "title": "Medina ${version}"
     }
   },
   "desktopName": "medina.desktop"

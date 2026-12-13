@@ -1,6 +1,7 @@
 # Baut die Installationspakete von Medina und hängt sie an eine GitHub-Veröffentlichung.
 #   Windows: Setup-Datei (.exe, Electron)
 #   Linux:   .deb-Paket (GTK-Fenster) und AppImage (Electron)
+#   macOS:   .dmg für Apple-Chip (arm64) und Intel (x64), Electron
 # Start: neues Versions-Tag (z. B. v1.0.1) hochladen, oder von Hand unter „Actions“.
 name: Installationspakete
 
@@ -65,10 +66,32 @@ jobs:
           name: deb
           path: packaging/deb/dist/*.deb
 
+  mac:
+    name: macOS-${{ matrix.arch }}
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Dateien bereitlegen
+        run: packaging/electron/stage.sh mac-${{ matrix.arch }}
+      - name: .dmg bauen
+        working-directory: packaging/electron
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm ci --no-audit --no-fund && npm run dist:mac-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: packaging/electron/dist/*.dmg
+
   release:
     name: Veröffentlichen
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, appimage, deb]
+    needs: [windows, appimage, deb, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -84,6 +107,8 @@ jobs:
           **Windows:** `Medina-…-win-x64.exe` herunterladen und doppelklicken. Medina erscheint danach im Startmenü und auf dem Desktop.
 
           **Linux (Ubuntu, Debian, Mint):** `medina_…_amd64.deb` herunterladen und mit `sudo apt install ./medina_…_amd64.deb` installieren (oder doppelklicken). Danach Medina im Startmenü starten.
+
+          **macOS:** `Medina-…-mac-arm64.dmg` (Apple-Chip M1/M2/M3/M4) oder `Medina-…-mac-x64.dmg` (Intel) öffnen und Medina in „Programme“ ziehen. Beim ersten Start: Rechtsklick auf Medina → „Öffnen“ (die App ist nicht bei Apple signiert). Meldet macOS „beschädigt“, im Terminal einmal `xattr -cr /Applications/Medina.app` ausführen.
 
           **Linux (alle anderen):** `Medina-…-linux-x86_64.AppImage` herunterladen, ausführbar machen (`chmod +x`) und starten.
           EOF

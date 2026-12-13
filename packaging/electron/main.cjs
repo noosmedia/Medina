@@ -101,6 +101,8 @@ async function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
   win.removeMenu();
+  // Titel bleibt „Medina“ (die Fernseh-Übertragung unter Windows findet das Fenster über den Titel)
+  win.on('page-title-updated', (e) => e.preventDefault());
   if (st.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
 

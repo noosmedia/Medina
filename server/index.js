@@ -20,6 +20,8 @@ const PORT = Number(process.env.MEDINA_PORT || 7788);
 // lauscht im ganzen Heimnetz; Zugriffe von anderen Geräten nur mit eingeschalteter Freigabe + PIN (siehe remoteGate)
 const HOST = process.env.MEDINA_HOST || '0.0.0.0';
 const HOME = os.homedir();
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
 const DATA_DIR = process.env.MEDINA_DATA || path.join(HOME, '.config', 'medina');
 const CACHE_DIR = path.join(HOME, '.cache', 'medina');
 const THUMB_DIR = path.join(CACHE_DIR, 'thumbs');
@@ -57,7 +59,7 @@ function defaultDb() {
       mode: 'dark',
       zoom: 0.9, // tatsächlicher Zoomfaktor für 100 % Ansichtsgröße am PC
       animations: true,
-      videoFolders: [pick(path.join(HOME, 'Videos'), path.join(HOME, 'Filme'))].filter((p) => fs.existsSync(p)),
+      videoFolders: [pick(path.join(HOME, 'Videos'), path.join(HOME, 'Filme'), path.join(HOME, 'Movies'))].filter((p) => fs.existsSync(p)),
       photoFolders: [pick(path.join(HOME, 'Bilder'), path.join(HOME, 'Pictures'))].filter((p) => fs.existsSync(p)),
       musicFolders: [pick(path.join(HOME, 'Musik'), path.join(HOME, 'Music'))].filter((p) => fs.existsSync(p)),
       radioCountry: 'DE',
@@ -173,7 +175,30 @@ function expandHome(p) {
   return p.startsWith('~') ? path.join(HOME, p.slice(1)) : p;
 }
 
+// Datei oder Ordner mit dem Standardprogramm des Systems öffnen
+function openPath(p) {
+  const [cmd, args] = IS_WIN ? ['explorer.exe', [p]] : IS_MAC ? ['open', [p]] : ['xdg-open', [p]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+}
+// Ordner öffnen und die Datei darin markieren
+function revealPath(p) {
+  if (IS_WIN) return spawn('explorer.exe', [`/select,"${p}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).on('error', () => {}).unref();
+  if (IS_MAC) return spawn('open', ['-R', p], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+  openPath(path.dirname(p));
+}
+
 function trash(file) {
+  if (IS_WIN) {
+    // Windows-Papierkorb (Pfad über eine Umgebungsvariable, damit keine Anführungszeichen-Probleme entstehen)
+    return new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "Add-Type -AssemblyName Microsoft.VisualBasic; $p=$env:MEDINA_TRASH; if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin') } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin') }"],
+    { env: { ...process.env, MEDINA_TRASH: file }, windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve())));
+  }
+  if (IS_MAC) {
+    // macOS-Papierkorb über den Finder
+    return new Promise((resolve, reject) => execFile('osascript', ['-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'end run', file],
+      { timeout: 30000 }, (err) => (err ? reject(err) : resolve())));
+  }
   return new Promise((resolve, reject) => {
     execFile('gio', ['trash', file], (err) => {
       if (!err) return resolve();
@@ -893,7 +918,9 @@ route('GET', '/api/fs', async (req, res, q) => {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
     const dirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort((a, b) => a.localeCompare(b, 'de'));
-    const places = [HOME, path.join(HOME, 'Videos'), path.join(HOME, 'Bilder'), path.join(HOME, 'Downloads'), '/media/' + os.userInfo().username, '/mnt'].filter((p) => fs.existsSync(p));
+    // Laufwerke/Datenträger je System: Windows C:\, D:\ …, macOS /Volumes, Linux /media und /mnt
+    const drives = IS_WIN ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => l + ':\\') : IS_MAC ? ['/Volumes'] : ['/media/' + os.userInfo().username, '/mnt'];
+    const places = [...new Set([HOME, ...(IS_WIN ? ['Videos', 'Pictures', 'Music', 'Downloads'] : IS_MAC ? ['Movies', 'Pictures', 'Music', 'Downloads'] : ['Videos', 'Bilder', 'Downloads']).map((d) => path.join(HOME, d)), ...drives])].filter((p) => fs.existsSync(p));
     sendJson(res, { path: dir, parent: path.dirname(dir) !== dir ? path.dirname(dir) : null, dirs, places, network: await networkShares() });
   } catch (e) { fail(res, 400, 'Ordner nicht lesbar: ' + e.message); }
 });
@@ -1274,14 +1301,17 @@ route('DELETE', '/api/vod/:sid', (req, res, q, p) => { endVod(p.sid, 'vom Player
 route('POST', '/api/videos/:id/external', (req, res, q, p) => {
   const v = db.videos[p.id];
   if (!v) return fail(res, 404, 'Video nicht gefunden');
-  const player = ['vlc', 'mpv', 'xdg-open'].find((c) => { try { return !!fs.statSync('/usr/bin/' + c); } catch { return false; } }) || 'xdg-open';
-  spawn(player, [v.path], { detached: true, stdio: 'ignore' }).unref();
-  sendJson(res, { ok: true, player });
+  // VLC bevorzugt, sonst das Standardprogramm des Systems
+  const vlc = (IS_WIN ? [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'VideoLAN', 'VLC', 'vlc.exe'), path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'VideoLAN', 'VLC', 'vlc.exe')]
+    : IS_MAC ? ['/Applications/VLC.app/Contents/MacOS/VLC'] : ['/usr/bin/vlc', '/usr/bin/mpv']).find((c) => fs.existsSync(c));
+  if (vlc) spawn(vlc, [v.path], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+  else openPath(v.path);
+  sendJson(res, { ok: true, player: vlc ? path.basename(vlc) : 'system' });
 });
 route('POST', '/api/videos/:id/reveal', (req, res, q, p) => {
   const v = db.videos[p.id] || db.photos[p.id] || db.tracks[p.id];
   if (!v) return fail(res, 404, 'Datei nicht gefunden');
-  spawn('xdg-open', [path.dirname(v.path)], { detached: true, stdio: 'ignore' }).unref();
+  revealPath(v.path);
   sendJson(res, { ok: true });
 });
 
@@ -1590,15 +1620,62 @@ function startStreamProc(win, sink, encoder, resume = false) {
   });
   return proc;
 }
+// Windows und macOS: Aufnahme direkt mit ffmpeg (kein X11/GStreamer)
+//   Windows: gdigrab nimmt das Fenster „Medina“ auf, Ton über eine Aufnahmequelle wie „Stereomix“ (falls vorhanden)
+//   macOS:   avfoundation nimmt den Bildschirm auf, Ton nur mit einem Ton-Umleiter wie BlackHole (macOS gibt den Systemton sonst nicht heraus)
+async function ffCaptureSource() {
+  const list = async (args) => new Promise((resolve) => execFile('ffmpeg', args, { timeout: 8000, windowsHide: true }, (e, out, err) => resolve(String(err || '') + String(out || ''))));
+  if (IS_WIN) {
+    const txt = await list(['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy']);
+    const audio = [...txt.matchAll(/"([^"]+)"\s*\(audio\)/g)].map((m) => m[1]).find((n) => /stereo ?mix|what u hear|wave out|loopback|virtual-audio-capturer|cable output/i.test(n)) || '';
+    return { video: ['-f', 'gdigrab', '-framerate', '30', '-draw_mouse', '0', '-i', 'title=' + (process.env.MEDINA_WINDOW_TITLE || 'Medina')],
+      audio: audio ? ['-f', 'dshow', '-i', `audio=${audio}`] : [] };
+  }
+  const txt = await list(['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', '']);
+  const screenIdx = /\[(\d+)\] Capture screen 0/.exec(txt)?.[1];
+  if (screenIdx === undefined) throw new Error('Bildschirmaufnahme nicht möglich – bitte Medina unter Systemeinstellungen → Datenschutz → Bildschirmaufnahme erlauben');
+  const audioPart = txt.split(/audio devices/i)[1] || '';
+  const audioIdx = /\[(\d+)\] (BlackHole|Loopback|Soundflower)[^\n]*/i.exec(audioPart)?.[1];
+  return { video: ['-f', 'avfoundation', '-framerate', '30', '-capture_cursor', '0', '-i', `${screenIdx}:${audioIdx ?? 'none'}`], audio: [] };
+}
+function startStreamProcFf(src, encoder, resume = false) {
+  if (!resume) fs.rmSync(STREAM_DIR, { recursive: true, force: true });
+  fs.mkdirSync(STREAM_DIR, { recursive: true });
+  const venc = encoder === 'nvenc' ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-b:v', '8000k', '-g', '30', '-bf', '0']
+    : encoder === 'videotoolbox' ? ['-c:v', 'h264_videotoolbox', '-realtime', '1', '-b:v', '8000k', '-g', '30']
+    : ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-b:v', '6000k', '-g', '30'];
+  const args = ['-hide_banner', '-loglevel', 'error', ...src.video, ...src.audio,
+    '-vf', 'scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p', ...venc,
+    '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-ar', '48000',
+    '-f', 'hls', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments+omit_endlist+independent_segments' + (resume ? '+append_list+discont_start' : ''),
+    '-hls_segment_filename', path.join(STREAM_DIR, 'seg%05d.ts'), path.join(STREAM_DIR, 'live.m3u8')];
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  let err = '';
+  proc.stderr.on('data', (d) => { err = (err + d).slice(-600); });
+  proc.on('exit', (code) => {
+    if (streamState.proc === proc) { streamState.proc = null; if (!streamState.stopping) streamState.error = err.trim().split('\n').pop() || `Übertragung beendet (${code})`; }
+  });
+  return proc;
+}
 const killStream = (p) => { if (!p) return; try { p.gst?.kill('SIGKILL'); } catch { /* egal */ } try { p.kill('SIGKILL'); } catch { /* egal */ } };
 async function startStream() {
   if (streamState.proc) return;
-  const win = await medinaWindowId();
-  if (!win) throw new Error('Medina-Fenster nicht gefunden – ist Medina am PC geöffnet?');
-  const sink = (await runText('pactl', ['get-default-sink'])).trim();
+  // spawn(resume) startet die Aufnahme; Linux: GStreamer am X11-Fenster, Windows/macOS: ffmpeg
+  let spawnFor, encoders;
+  if (IS_WIN || IS_MAC) {
+    const src = await ffCaptureSource();
+    spawnFor = (enc, resume) => startStreamProcFf(src, enc, resume);
+    encoders = IS_MAC ? ['videotoolbox', 'x264'] : ['nvenc', 'x264'];
+  } else {
+    const win = await medinaWindowId();
+    if (!win) throw new Error('Medina-Fenster nicht gefunden – ist Medina am PC geöffnet?');
+    const sink = (await runText('pactl', ['get-default-sink'])).trim();
+    spawnFor = async (enc, resume) => { const w = resume ? await medinaWindowId() : win; return w ? startStreamProc(w, sink, enc, resume) : null; };
+    encoders = ['nvenc', 'x264'];
+  }
   Object.assign(streamState, { error: '', stopping: false, started: Date.now(), restarts: 0 });
-  for (const enc of ['nvenc', 'x264']) {
-    const proc = startStreamProc(win, sink, enc);
+  for (const enc of encoders) {
+    const proc = await spawnFor(enc, false);
     streamState.proc = proc; streamState.encoder = enc;
     // bis zu 10 s warten, bis die erste Wiedergabeliste geschrieben ist (Grafikkarte starten + erster Abschnitt)
     for (let i = 0; i < 40 && proc.exitCode === null && !fs.existsSync(path.join(STREAM_DIR, 'live.m3u8')); i++) await new Promise((r) => setTimeout(r, 250));
@@ -1619,8 +1696,8 @@ async function startStream() {
     try {
       const old = streamState.proc; streamState.proc = null;
       killStream(old);
-      const w2 = await medinaWindowId();
-      if (w2 && !streamState.stopping) { streamState.proc = startStreamProc(w2, sink, streamState.encoder, true); streamState.lastStart = Date.now(); streamState.restarts = (streamState.restarts || 0) + 1; }
+      const p2 = streamState.stopping ? null : await spawnFor(streamState.encoder, true);
+      if (p2) { streamState.proc = p2; streamState.lastStart = Date.now(); streamState.restarts = (streamState.restarts || 0) + 1; }
     } finally { streamState.restarting = false; }
   }, 1000);
 }
