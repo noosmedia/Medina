@@ -1,0 +1,90 @@
+# Baut die Installationspakete von Medina und hängt sie an eine GitHub-Veröffentlichung.
+#   Windows: Setup-Datei (.exe, Electron)
+#   Linux:   .deb-Paket (GTK-Fenster) und AppImage (Electron)
+# Start: neues Versions-Tag (z. B. v1.0.1) hochladen, oder von Hand unter „Actions“.
+name: Installationspakete
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows-Setup
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Dateien bereitlegen
+        shell: bash
+        run: packaging/electron/stage.sh win
+      - name: Setup bauen
+        shell: bash
+        working-directory: packaging/electron
+        run: npm ci --no-audit --no-fund && npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: packaging/electron/dist/*.exe
+
+  appimage:
+    name: Linux-AppImage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Dateien bereitlegen
+        run: packaging/electron/stage.sh linux
+      - name: AppImage bauen
+        working-directory: packaging/electron
+        run: npm ci --no-audit --no-fund && npm run dist:appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: packaging/electron/dist/*.AppImage
+
+  deb:
+    name: Linux-.deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Werkzeuge
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+      - name: .deb bauen
+        run: packaging/deb/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: packaging/deb/dist/*.deb
+
+  release:
+    name: Veröffentlichen
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, appimage, deb]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: pakete, merge-multiple: true }
+      - name: Veröffentlichung anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la pakete
+          gh release create "$GITHUB_REF_NAME" pakete/* --repo "$GITHUB_REPOSITORY" --title "Medina ${GITHUB_REF_NAME#v}" --notes "$(cat <<'EOF'
+          ## Installation
+
+          **Windows:** `Medina-…-win-x64.exe` herunterladen und doppelklicken. Medina erscheint danach im Startmenü und auf dem Desktop.
+
+          **Linux (Ubuntu, Debian, Mint):** `medina_…_amd64.deb` herunterladen und mit `sudo apt install ./medina_…_amd64.deb` installieren (oder doppelklicken). Danach Medina im Startmenü starten.
+
+          **Linux (alle anderen):** `Medina-…-linux-x86_64.AppImage` herunterladen, ausführbar machen (`chmod +x`) und starten.
+          EOF
+          )"

@@ -1,0 +1,76 @@
+{
+  "name": "medina",
+  "productName": "Medina",
+  "version": "1.0.0",
+  "description": "Medina – Medienzentrale für Fernsehen, Radio, Musik, Filme und Fotos",
+  "author": "noosmedia",
+  "homepage": "https://github.com/noosmedia/medina",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron . --dev",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:appimage": "electron-builder --linux AppImage --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "de.noosmedia.medina",
+    "productName": "Medina",
+    "artifactName": "Medina-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "app-src",
+        "to": "app-src",
+        "filter": [
+          "**/*",
+          "!node_modules/**"
+        ]
+      },
+      {
+        "from": "app-src/node_modules",
+        "to": "app-src/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "ffmpeg",
+        "to": "ffmpeg"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Medina",
+      "language": "1031"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "build/icon.png",
+      "category": "AudioVideo",
+      "synopsis": "Medienzentrale für Fernsehen, Radio, Musik, Filme und Fotos",
+      "executableName": "medina",
+      "syncDesktopName": true
+    }
+  },
+  "desktopName": "medina.desktop"
+}
