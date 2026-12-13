@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$HERE"
 # Versionsnummer aus dem Projekt übernehmen
-npm pkg set version="$(node -p "require('$ROOT/package.json').version")"
+npm pkg set version="$(node -p "require('../../package.json').version")"
 rm -rf app-src ffmpeg ffmpeg-dl
 mkdir -p app-src/assets app-src/node_modules ffmpeg ffmpeg-dl
 
