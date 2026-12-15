@@ -4,6 +4,20 @@
 
 Deine Medienzentrale: **Fernsehen, Radio, Musik, Filme & Videos und Fotos** in einer bunten, animierten Oberfläche.
 
+![Medina im Rundgang: Start, Weiterschauen, Filme, Player, Musik, Fotos, Fernsehen, Radio und Farbwelten](docs/bilder/medina-rundgang.gif)
+
+## Bilder
+
+Alle Bilder zeigen erfundene Beispieldaten.
+
+| | |
+|---|---|
+| ![Start in Aurora, dunkel](docs/bilder/start-aurora-dunkel.png)<br>Start – Aurora, dunkel | ![Weiterschauen und Lieblingssender in Ozean, dunkel](docs/bilder/weiterschauen-ozean-dunkel.png)<br>Weiterschauen, Lieblingssender, zuletzt gehörte Musik – Ozean, dunkel |
+| ![Filme & Videos in Sonnenuntergang, dunkel](docs/bilder/filme-sonnenuntergang-dunkel.png)<br>Filme & Videos – Sonnenuntergang, dunkel | ![Film im Player in Mitternacht, dunkel](docs/bilder/film-abspielen-mitternacht-dunkel.png)<br>Film im Player – Mitternacht, dunkel |
+| ![Musik, Alben in Aurora, hell](docs/bilder/musik-alben-aurora-hell.png)<br>Musik, Alben – Aurora, hell | ![Fotos in Ozean, hell](docs/bilder/fotos-ozean-hell.png)<br>Fotos nach Monaten – Ozean, hell |
+| ![Fernsehen in Graphit, dunkel](docs/bilder/fernsehen-graphit-dunkel.png)<br>Fernsehen, alle Sender – Graphit, dunkel | ![Radio in Mitternacht, dunkel](docs/bilder/radio-mitternacht-dunkel.png)<br>Radio entdecken – Mitternacht, dunkel |
+| ![Start in Weihnachten, dunkel](docs/bilder/start-weihnachten-dunkel.png)<br>Start – Festtagswelt Weihnachten | ![Start in Party, dunkel](docs/bilder/start-party-dunkel.png)<br>Start – Party |
+
 ## Installation
 
 Fertige Pakete gibt es unter **Releases**:
@@ -55,3 +69,7 @@ er startet nach einem Absturz automatisch neu. Zustand: `systemctl --user status
 - Gelöschte Dateien landen im Papierkorb des Systems (`gio trash`).
 
 Benötigt: Node.js ≥ 20, ffmpeg/ffprobe, Google Chrome oder Chromium.
+
+## Lizenz
+
+[MIT](LICENSE) – frei nutzbar, veränderbar und weitergebbar.

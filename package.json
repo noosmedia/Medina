@@ -1,6 +1,7 @@
 {
   "name": "medina",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Medina – deine Medienzentrale für Fernsehen, Radio, Filme und Fotos",
   "private": true,
   "type": "module",
