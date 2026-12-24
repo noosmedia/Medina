@@ -1592,14 +1592,18 @@ async function medinaWindowId() {
 function startStreamProc(win, sink, encoder, resume = false) {
   if (!resume) fs.rmSync(STREAM_DIR, { recursive: true, force: true });
   fs.mkdirSync(STREAM_DIR, { recursive: true });
-  const venc = encoder === 'nvenc'
-    ? ['nvcudah264enc', 'preset=p4', 'tune=low-latency', 'bitrate=8000', 'gop-size=30', 'b-frames=0', 'zero-reorder-delay=true'] // nvh264enc: „preset not supported“ mit diesem Treiber
-    : ['x264enc', 'tune=zerolatency', 'speed-preset=veryfast', 'bitrate=6000', 'key-int-max=30'];
+  // Farbformat fest vorgeben (4:2:0): sonst wählt GStreamer ab 1.28 selbst 4:4:4 – das können Fernseher nicht abspielen
+  // Grafikkarte: „nvcuda“ = GStreamer bis 1.26, „nvenc“ = ab 1.28 (dort heißt der Baustein nvh264enc)
+  const venc = encoder === 'nvcuda'
+    ? ['video/x-raw,format=NV12', '!', 'nvcudah264enc', 'preset=p4', 'tune=low-latency', 'bitrate=8000', 'gop-size=30', 'b-frames=0', 'zero-reorder-delay=true']
+    : encoder === 'nvenc'
+    ? ['video/x-raw,format=NV12', '!', 'nvh264enc', 'preset=p4', 'tune=low-latency', 'bitrate=8000', 'gop-size=30', 'bframes=0', 'zerolatency=true']
+    : ['video/x-raw,format=I420', '!', 'x264enc', 'tune=zerolatency', 'speed-preset=veryfast', 'bitrate=6000', 'key-int-max=30'];
   const gstArgs = ['-q', '-e',
     'ximagesrc', `xid=${win}`, 'use-damage=false', 'show-pointer=false', '!', 'video/x-raw,framerate=30/1', '!',
     'queue', 'max-size-buffers=4', 'leaky=downstream', '!', 'videoconvert', '!', 'videoscale', 'add-borders=true', '!',
     'video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1', '!', 'videoconvert', '!', ...venc, '!',
-    'h264parse', 'config-interval=-1', '!', 'mpegtsmux', 'name=mux', '!', 'fdsink', 'fd=1', 'sync=false',
+    'video/x-h264,profile=high', '!', 'h264parse', 'config-interval=-1', '!', 'mpegtsmux', 'name=mux', '!', 'fdsink', 'fd=1', 'sync=false',
     ...(sink ? ['pulsesrc', `device=${sink}.monitor`, 'do-timestamp=true', '!', 'audioconvert', '!', 'audioresample', '!', 'audio/x-raw,rate=48000,channels=2', '!',
       'queue', '!', 'avenc_aac', 'bitrate=160000', '!', 'aacparse', '!', 'mux.'] : [])];
   const gst = spawn('gst-launch-1.0', gstArgs, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DISPLAY: process.env.DISPLAY || ':0' } });
@@ -1671,7 +1675,7 @@ async function startStream() {
     if (!win) throw new Error('Medina-Fenster nicht gefunden – ist Medina am PC geöffnet?');
     const sink = (await runText('pactl', ['get-default-sink'])).trim();
     spawnFor = async (enc, resume) => { const w = resume ? await medinaWindowId() : win; return w ? startStreamProc(w, sink, enc, resume) : null; };
-    encoders = ['nvenc', 'x264'];
+    encoders = ['nvcuda', 'nvenc', 'x264'];
   }
   Object.assign(streamState, { error: '', stopping: false, started: Date.now(), restarts: 0 });
   for (const enc of encoders) {
@@ -1679,7 +1683,7 @@ async function startStream() {
     streamState.proc = proc; streamState.encoder = enc;
     // bis zu 10 s warten, bis die erste Wiedergabeliste geschrieben ist (Grafikkarte starten + erster Abschnitt)
     for (let i = 0; i < 40 && proc.exitCode === null && !fs.existsSync(path.join(STREAM_DIR, 'live.m3u8')); i++) await new Promise((r) => setTimeout(r, 250));
-    if (streamState.proc === proc && proc.exitCode === null && fs.existsSync(path.join(STREAM_DIR, 'live.m3u8'))) break; // läuft
+    if (streamState.proc === proc && proc.exitCode === null && fs.existsSync(path.join(STREAM_DIR, 'live.m3u8'))) { streamState.error = ''; break; } // läuft
     killStream(proc); streamState.proc = null;
     if (enc === 'x264') throw new Error(streamState.error || 'Übertragung konnte nicht gestartet werden');
   }
