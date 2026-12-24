@@ -55,7 +55,7 @@ er startet nach einem Absturz automatisch neu. Zustand: `systemctl --user status
 | **Musik** | Ordner werden automatisch eingelesen (Titel, Interpret, Album, Nummer, Jahr, Genre – sonst aus „Interpret - Titel“ im Dateinamen) · Cover aus der Datei oder cover.jpg/folder.jpg · Titel, Alben, Interpreten, Playlists, Lieblingstitel mit Detailseiten · Musik-Leiste mit Zeitleiste, Zufall, Wiederholen, Warteschlange, Visualisierer · Als Nächstes / Zur Warteschlange · Angaben bearbeiten (in der Bibliothek, Datei bleibt unverändert) · Wiedergabezähler · Import · Papierkorb |
 | **Filme & Videos** | Ordner werden automatisch eingelesen · Vorschaubilder · Kategorien (Film, Serie, Doku, Clip) · Weiterschauen an der letzten Stelle · Favoriten, gesehen/ungesehen, Bewertung, Schlagworte · nicht abspielbare Formate (z. B. AVI, AC3-Ton) werden live umgewandelt · externer Player (VLC/mpv) · Import per Ziehen & Ablegen · Papierkorb |
 | **Fotos** | Zeitleiste nach Monaten (Aufnahmedatum aus EXIF) · Favoriten, Alben, Ordner · Mehrfachauswahl · Vollbildansicht mit Infos, Beschreibung, Drehen · Diashow mit Ken-Burns-Effekt · Import · Papierkorb |
-| **Allgemein** | Hell- und Dunkelmodus (auch „wie System“) · 4 Farbwelten · animierter Hintergrund (abschaltbar) · einklappbare Seitenleiste (Strg+B) · App-Vollbild (F11) · alle Auswahlfelder, Tooltips, Rechtsklickmenüs und Hinweise im eigenen Design |
+| **Allgemein** | Hell- und Dunkelmodus (auch „wie System“) · 8 Farbwelten (Aurora, Sonnenuntergang, Ozean, Mitternacht, Graphit, Weihnachten, Silvester, Party) · animierter Hintergrund (abschaltbar) · einklappbare Seitenleiste (Strg+B) · App-Vollbild (F11) · alle Auswahlfelder, Tooltips, Rechtsklickmenüs und Hinweise im eigenen Design |
 
 ## Tastenkürzel im Player
 
@@ -66,9 +66,16 @@ er startet nach einem Absturz automatisch neu. Zustand: `systemctl --user status
 - Einstellungen & Bibliothek: `~/.config/medina/db.json`
 - Vorschaubilder: `~/.cache/medina/thumbs`
 - Server-Protokoll: `~/.cache/medina/server.log`
-- Gelöschte Dateien landen im Papierkorb des Systems (`gio trash`).
+- Gelöschte Dateien landen im Papierkorb des Systems (Windows, macOS und Linux).
 
-Benötigt: Node.js ≥ 20, ffmpeg/ffprobe, Google Chrome oder Chromium.
+Unter Windows liegen die Ordner `.config` und `.cache` im Benutzerordner (`C:\Users\<Name>`).
+
+## Voraussetzungen
+
+Die fertigen Pakete für Windows und macOS sowie das AppImage bringen alles mit. Das .deb-Paket holt sich fehlende Teile bei der Installation.
+
+Nur für den Start aus dem Quellcode unter Linux: Node.js ≥ 20, ffmpeg/ffprobe, Python 3 mit GTK 3 und WebKitGTK 4.1.
+Fehlt WebKitGTK, öffnet sich Medina ersatzweise in Google Chrome oder Chromium.
 
 ## Lizenz
 
