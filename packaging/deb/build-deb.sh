@@ -89,7 +89,7 @@ Architecture: amd64
 Maintainer: noosmedia
 Installed-Size: ${SIZE}
 Depends: ffmpeg, python3, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, libglib2.0-bin, curl
-Recommends: pulseaudio-utils | pipewire-pulse, gstreamer1.0-tools
+Recommends: pulseaudio-utils | pipewire-pulse, gstreamer1.0-tools, gstreamer1.0-x, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, xdotool, x11-utils
 Homepage: https://github.com/noosmedia/medina
 Description: Medienzentrale für Fernsehen, Radio, Musik, Filme und Fotos
  Medina zeigt Live-Fernsehen, Internetradio, die eigene Musik-, Film- und

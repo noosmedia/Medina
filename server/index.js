@@ -1594,21 +1594,23 @@ function startStreamProc(win, sink, encoder, resume = false) {
   fs.mkdirSync(STREAM_DIR, { recursive: true });
   // Farbformat fest vorgeben (4:2:0): sonst wählt GStreamer ab 1.28 selbst 4:4:4 – das können Fernseher nicht abspielen
   // Grafikkarte: „nvcuda“ = GStreamer bis 1.26, „nvenc“ = ab 1.28 (dort heißt der Baustein nvh264enc)
+  // 60 Bilder/s über die Grafikkarte: Fernsehsender haben 25/50 Bilder, bei 30 ruckeln Bewegungen; der Prozessor-Ersatzweg bleibt bei 30
+  const fps = encoder === 'x264' ? 30 : 60;
   const venc = encoder === 'nvcuda'
-    ? ['video/x-raw,format=NV12', '!', 'nvcudah264enc', 'preset=p4', 'tune=low-latency', 'bitrate=8000', 'gop-size=30', 'b-frames=0', 'zero-reorder-delay=true']
+    ? ['video/x-raw,format=NV12', '!', 'nvcudah264enc', 'preset=p4', 'tune=low-latency', 'bitrate=12000', `gop-size=${fps}`, 'b-frames=0', 'zero-reorder-delay=true']
     : encoder === 'nvenc'
-    ? ['video/x-raw,format=NV12', '!', 'nvh264enc', 'preset=p4', 'tune=low-latency', 'bitrate=8000', 'gop-size=30', 'bframes=0', 'zerolatency=true']
+    ? ['video/x-raw,format=NV12', '!', 'nvh264enc', 'preset=p4', 'tune=low-latency', 'bitrate=12000', `gop-size=${fps}`, 'bframes=0', 'zerolatency=true']
     : ['video/x-raw,format=I420', '!', 'x264enc', 'tune=zerolatency', 'speed-preset=veryfast', 'bitrate=6000', 'key-int-max=30'];
   const gstArgs = ['-q', '-e',
-    'ximagesrc', `xid=${win}`, 'use-damage=false', 'show-pointer=false', '!', 'video/x-raw,framerate=30/1', '!',
-    'queue', 'max-size-buffers=4', 'leaky=downstream', '!', 'videoconvert', '!', 'videoscale', 'add-borders=true', '!',
-    'video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1', '!', 'videoconvert', '!', ...venc, '!',
+    'ximagesrc', `xid=${win}`, 'use-damage=false', 'show-pointer=false', '!', `video/x-raw,framerate=${fps}/1`, '!',
+    'queue', 'max-size-buffers=4', 'leaky=downstream', '!', 'videoconvert', 'n-threads=4', '!', 'videoscale', 'add-borders=true', 'n-threads=4', '!',
+    'video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1', '!', 'videoconvert', 'n-threads=4', '!', ...venc, '!',
     'video/x-h264,profile=high', '!', 'h264parse', 'config-interval=-1', '!', 'mpegtsmux', 'name=mux', '!', 'fdsink', 'fd=1', 'sync=false',
     ...(sink ? ['pulsesrc', `device=${sink}.monitor`, 'do-timestamp=true', '!', 'audioconvert', '!', 'audioresample', '!', 'audio/x-raw,rate=48000,channels=2', '!',
       'queue', '!', 'avenc_aac', 'bitrate=160000', '!', 'aacparse', '!', 'mux.'] : [])];
   const gst = spawn('gst-launch-1.0', gstArgs, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, DISPLAY: process.env.DISPLAY || ':0' } });
   const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+genpts', '-analyzeduration', '1000000', '-probesize', '2000000', '-f', 'mpegts', '-i', 'pipe:0', '-c', 'copy',
-    '-f', 'hls', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments+omit_endlist+independent_segments' + (resume ? '+append_list+discont_start' : ''),
+    '-f', 'hls', '-hls_time', '1', '-hls_list_size', '12', '-hls_flags', 'delete_segments+omit_endlist+independent_segments' + (resume ? '+append_list+discont_start' : ''),
     '-hls_segment_filename', path.join(STREAM_DIR, 'seg%05d.ts'), path.join(STREAM_DIR, 'live.m3u8')];
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
   gst.stdout.pipe(proc.stdin);
@@ -1651,7 +1653,7 @@ function startStreamProcFf(src, encoder, resume = false) {
   const args = ['-hide_banner', '-loglevel', 'error', ...src.video, ...src.audio,
     '-vf', 'scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p', ...venc,
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-ar', '48000',
-    '-f', 'hls', '-hls_time', '1', '-hls_list_size', '6', '-hls_flags', 'delete_segments+omit_endlist+independent_segments' + (resume ? '+append_list+discont_start' : ''),
+    '-f', 'hls', '-hls_time', '1', '-hls_list_size', '12', '-hls_flags', 'delete_segments+omit_endlist+independent_segments' + (resume ? '+append_list+discont_start' : ''),
     '-hls_segment_filename', path.join(STREAM_DIR, 'seg%05d.ts'), path.join(STREAM_DIR, 'live.m3u8')];
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   let err = '';
@@ -1712,9 +1714,14 @@ function stopStream() {
   streamState.proc = null;
   setTimeout(() => fs.rmSync(STREAM_DIR, { recursive: true, force: true }), 1500);
 }
-const streamInfo = () => ({ running: !!streamState.proc || !!streamState.restarting, restarts: streamState.restarts || 0, started: streamState.started, error: streamState.error, encoder: streamState.encoder,
+const streamInfo = () => ({ running: !!streamState.proc || !!streamState.restarting, restarts: streamState.restarts || 0, started: streamState.started, error: streamState.error, encoder: streamState.encoder, tv: streamState.tv || null,
   pin: remoteCfg().pin, urls: lanAddresses().map((a) => `http://${a}:${PORT}/tv`) });
-route('GET', '/api/cast', (req, res) => sendJson(res, streamInfo()));
+// Der Fernseher schickt beim Nachfragen mit, wie flüssig er abspielt (verlorene Bilder, Hänger, Vorrat in Sekunden)
+route('GET', '/api/cast', (req, res) => {
+  const q = new URL(req.url, 'http://x').searchParams;
+  if (q.has('total')) streamState.tv = { at: Date.now(), ...Object.fromEntries(['total', 'dropped', 'stalls', 'buffer', 'delay', 'time'].map((k) => [k, Number(q.get(k)) || 0])) };
+  sendJson(res, streamInfo());
+});
 route('POST', '/api/cast/start', async (req, res) => { try { await startStream(); sendJson(res, streamInfo()); } catch (e) { fail(res, 500, e.message); } });
 route('POST', '/api/cast/stop', (req, res) => { stopStream(); sendJson(res, streamInfo()); });
 function tvStreamPage() {
@@ -1740,14 +1747,16 @@ v.addEventListener('click',toggleFull);
 function start(){
   if(hls){hls.destroy();hls=null;}
   if(window.Hls&&Hls.isSupported()){
-    hls=new Hls({liveSyncDurationCount:2,liveMaxLatencyDurationCount:5,maxBufferLength:8,manifestLoadingMaxRetry:99999,manifestLoadingRetryDelay:1500,levelLoadingMaxRetry:99999});
+    hls=new Hls({liveSyncDurationCount:4,liveMaxLatencyDurationCount:10,maxBufferLength:15,manifestLoadingMaxRetry:99999,manifestLoadingRetryDelay:1500,levelLoadingMaxRetry:99999});
     hls.on(Hls.Events.MANIFEST_PARSED,play);
     hls.on(Hls.Events.ERROR,function(e,d){if(d.fatal){show('Warte auf Medina …','Die Übertragung ist gerade aus oder startet noch.',false);setTimeout(start,2000);}});
     hls.loadSource(src);hls.attachMedia(v);
   } else { v.src=src; v.addEventListener('loadedmetadata',play,{once:true}); v.onerror=function(){show('Warte auf Medina …','Die Übertragung ist gerade aus oder startet noch.',false);setTimeout(function(){v.src=src+'?t='+Date.now();},2000);}; }
 }
 // regelmäßig prüfen, ob die Übertragung (neu) läuft
-var was=false;setInterval(function(){fetch('/api/cast',{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){if(j.running&&!was)setTimeout(start,2500);if(!j.running)show('Warte auf Medina …','Am PC in Medina oben rechts auf „Auf Fernseher übertragen“ klicken.',false);was=j.running;}).catch(function(){});},3000);
+var was=0,stalls=0;v.addEventListener('waiting',function(){stalls++;});
+function stat(){try{var q=v.getVideoPlaybackQuality(),n=v.buffered.length;return '?total='+q.totalVideoFrames+'&dropped='+q.droppedVideoFrames+'&stalls='+stalls+'&buffer='+(n?(v.buffered.end(n-1)-v.currentTime).toFixed(1):0)+'&delay='+(hls&&hls.latency||0).toFixed(1)+'&time='+v.currentTime.toFixed(1);}catch(e){return '';}}
+setInterval(function(){fetch('/api/cast'+stat(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(j){if(j.running&&was!==j.started)setTimeout(start,was?0:2500);if(!j.running)show('Warte auf Medina …','Am PC in Medina oben rechts auf „Auf Fernseher übertragen“ klicken.',false);was=j.running?j.started:0;}).catch(function(){});},3000);
 document.addEventListener('keydown',function(e){if(e.keyCode!==13)return;e.preventDefault();if(!b.classList.contains('hide')){full();play();}else if(msg.classList.contains('hide'))toggleFull();});
 </script></body></html>`;
 }
